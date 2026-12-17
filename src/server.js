@@ -1,0 +1,269 @@
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import express from "express";
+import cors from "cors";
+import { rateLimit } from "express-rate-limit";
+import { z } from "zod";
+import { createClient } from "@supabase/supabase-js";
+import { extractLeadData, findBestFaq } from "./chat-utils.js";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const rootDir = path.resolve(__dirname, "..");
+
+const requiredEnv = [
+  "LOCAL_AI_URL",
+  "LOCAL_AI_API_KEY",
+  "LOCAL_AI_MODEL",
+  "SUPABASE_URL",
+  "SUPABASE_SERVICE_ROLE_KEY",
+];
+
+for (const key of requiredEnv) {
+  if (!process.env[key]?.trim()) {
+    console.error(`Falta la variable de entorno obligatoria: ${key}`);
+    process.exit(1);
+  }
+}
+
+const PORT = Number(process.env.PORT || 3000);
+const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || "")
+  .split(",")
+  .map((o) => o.trim())
+  .filter(Boolean);
+
+const LOCAL_AI_URL = process.env.LOCAL_AI_URL.trim();
+const LOCAL_AI_API_KEY = process.env.LOCAL_AI_API_KEY.trim();
+const LOCAL_AI_MODEL = process.env.LOCAL_AI_MODEL.trim();
+const LOCAL_AI_TIMEOUT_MS = Number(process.env.LOCAL_AI_TIMEOUT_MS || 30000);
+
+const systemPrompt = fs
+  .readFileSync(path.join(rootDir, "config", "system-prompt.md"), "utf8")
+  .trim();
+const faqItems = JSON.parse(
+  fs.readFileSync(path.join(rootDir, "config", "faq.json"), "utf8"),
+);
+
+const supabase = createClient(
+  process.env.SUPABASE_URL.trim(),
+  process.env.SUPABASE_SERVICE_ROLE_KEY.trim(),
+  {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+    },
+  },
+);
+
+const chatRequestSchema = z.object({
+  sessionId: z.string().trim().min(4).max(100),
+  message: z.string().trim().min(1).max(1000),
+});
+
+async function saveMessage({ sessionId, role, content, source = null, latencyMs = null }) {
+  const { error } = await supabase.from("chat_messages").insert({
+    session_id: sessionId,
+    role,
+    content,
+    source,
+    latency_ms: latencyMs,
+  });
+  if (error) {
+    console.error("Error guardando en chat_messages:", error.code || "db_error");
+  }
+}
+
+const app = express();
+
+app.use(
+  cors({
+    origin(origin, callback) {
+      if (!origin || ALLOWED_ORIGINS.length === 0 || ALLOWED_ORIGINS.includes(origin)) {
+        return callback(null, true);
+      }
+      return callback(new Error("Origen no permitido por CORS"));
+    },
+  }),
+);
+
+app.use(express.json({ limit: "32kb" }));
+app.use(express.static(path.join(__dirname, "..", "public")));
+
+const chatLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: "Demasiadas peticiones. Intenta de nuevo en un minuto." },
+});
+
+app.get("/api/health", (_req, res) => {
+  res.json({ status: "ok" });
+});
+
+app.post("/api/chat", chatLimiter, async (req, res) => {
+  const startedAt = Date.now();
+  const parsedBody = chatRequestSchema.safeParse(req.body);
+
+  if (!parsedBody.success) {
+    return res.status(400).json({
+      error: "Solicitud invalida: se requiere sessionId (4-100 chars) y message (1-1000 chars).",
+    });
+  }
+
+  const { sessionId, message } = parsedBody.data;
+  await saveMessage({ sessionId, role: "user", content: message });
+
+  const faqMatch = findBestFaq(message, faqItems);
+  if (faqMatch) {
+    const latencyMs = Date.now() - startedAt;
+    await saveMessage({
+      sessionId,
+      role: "assistant",
+      content: faqMatch.answer,
+      source: "faq",
+      latencyMs,
+    });
+    return res.json({
+      reply: faqMatch.answer,
+      source: "faq",
+      leadSaved: false,
+    });
+  }
+
+  const { data: historyRows, error: historyError } = await supabase
+    .from("chat_messages")
+    .select("role, content")
+    .eq("session_id", sessionId)
+    .order("created_at", { ascending: false })
+    .limit(8);
+
+  if (historyError) {
+    console.error("Error leyendo historial:", historyError.code || "db_error");
+  }
+
+  const history = (historyRows || []).reverse().map((row) => ({
+    role: row.role,
+    content: row.content,
+  }));
+
+  const messages = [
+    { role: "system", content: systemPrompt },
+    ...(history.length > 0 ? history : [{ role: "user", content: message }]),
+  ];
+
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), LOCAL_AI_TIMEOUT_MS);
+
+  try {
+    const aiResponse = await fetch(LOCAL_AI_URL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${LOCAL_AI_API_KEY}`,
+      },
+      body: JSON.stringify({
+        model: LOCAL_AI_MODEL,
+        messages,
+        stream: false,
+      }),
+      signal: controller.signal,
+    });
+
+    if (!aiResponse.ok) {
+      throw new Error(`HTTP ${aiResponse.status}`);
+    }
+
+    const aiData = await aiResponse.json();
+    const rawReply = String(
+      aiData?.choices?.[0]?.message?.content ??
+        aiData?.response ??
+        aiData?.output_text ??
+        "",
+    ).trim();
+
+    if (!rawReply) {
+      throw new Error("Respuesta vacia del modelo");
+    }
+
+    const { cleanReply, leadPayload, errors: leadErrors } = extractLeadData(rawReply);
+    for (const error of leadErrors) {
+      console.error(error);
+    }
+    let leadSaved = false;
+
+    if (leadPayload) {
+      const { error: leadError } = await supabase.from("leads").upsert(
+        {
+          session_id: sessionId,
+          nombre: leadPayload.nombre,
+          contacto: leadPayload.contacto,
+          proyecto: leadPayload.proyecto,
+          presupuesto_cop: leadPayload.presupuesto_cop,
+        },
+        { onConflict: "session_id,contacto_normalizado" },
+      );
+
+      if (leadError) {
+        console.error("Error guardando lead:", leadError.code || "db_error");
+      } else {
+        leadSaved = true;
+      }
+    }
+
+    const replyText =
+      cleanReply ||
+      "Gracias, ya registramos tus datos. Nuestro equipo te contactará pronto con la cotización formal.";
+    const latencyMs = Date.now() - startedAt;
+
+    await saveMessage({
+      sessionId,
+      role: "assistant",
+      content: replyText,
+      source: "local_ai",
+      latencyMs,
+    });
+
+    return res.json({
+      reply: replyText,
+      source: "local_ai",
+      leadSaved,
+    });
+  } catch (err) {
+    const errorName = err?.name || "error";
+    const errorMessage = String(err?.message || "Error desconocido")
+      .replaceAll(LOCAL_AI_API_KEY, "[REDACTED]")
+      .replace(/Bearer\s+\S+/gi, "Bearer [REDACTED]")
+      .replace(
+        /(?:api[_-]?key|access[_-]?token|token|secret)\s*[:=]\s*["']?[^&\s"'`,;]+/gi,
+        "[REDACTED_CREDENTIAL]",
+      )
+      .replace(/https?:\/\/\S+/gi, "[REDACTED_URL]")
+      .replace(/\b[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}\b/g, "[REDACTED_EMAIL]")
+      .replace(/\+?\d[\d\s().-]{5,}\d/g, "[REDACTED_PHONE]");
+    console.error("Fallo llamada a IA local:", errorName, errorMessage);
+    const fallbackReply =
+      "En este momento estoy teniendo una demora técnica. Si quieres, compárteme tu nombre, WhatsApp o correo, tipo de proyecto y presupuesto aproximado en COP para enviarte la cotización formal.";
+    const latencyMs = Date.now() - startedAt;
+
+    await saveMessage({
+      sessionId,
+      role: "assistant",
+      content: fallbackReply,
+      source: "fallback",
+      latencyMs,
+    });
+
+    return res.json({
+      reply: fallbackReply,
+      source: "fallback",
+      leadSaved: false,
+    });
+  } finally {
+    clearTimeout(timeoutId);
+  }
+});
+
+app.listen(PORT, () => {
+  console.log(`Najas Systems Studio API escuchando en http://localhost:${PORT}`);
+});

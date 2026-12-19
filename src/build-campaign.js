@@ -12,6 +12,11 @@ import {
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const channels = ["instagram", "linkedin", "tiktok"];
+const SERVICE_TIMEFRAMES = {
+  landing: "1 a 2 semanas",
+  "chat-ia": "1 a 3 semanas",
+  "sistemas-apis": "3 a 8 semanas (según alcance)",
+};
 const defaultAssetsDir =
   "S:\\GoogleDrive\\Agencia_IA\\03_Publicidad_Visual\\Assets_Campanas";
 
@@ -71,6 +76,8 @@ async function scanAssets(assetsDir) {
 
 function createUserPrompt({ channel, asset, utmUrl }) {
   const price = SERVICE_PRICES[asset.service];
+  const formattedPrice = String(price).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+  const basePrice = `desde $${formattedPrice} COP`;
   return [
     "Genera exactamente un borrador de publicación para Najas Systems Studio.",
     `Canal: ${channel}`,
@@ -78,10 +85,15 @@ function createUserPrompt({ channel, asset, utmUrl }) {
     `Tarifa base autorizada en COP (entero): ${price}`,
     `URL de destino con UTM: ${utmUrl}`,
     "Responde únicamente con un objeto JSON que tenga estas claves:",
-    '{"channel":"...","hook":"...","copy":"...","cta":"...","hashtags":["..."],"utmUrl":"..."}',
-    "Escribe en español de Colombia, con tono cercano, claro y profesional.",
+    '{"hook":"...","copy":"...","cta":"...","hashtags":["..."]}',
+    "El código completará channel y utmUrl; no incluyas esos campos.",
+    "Escribe en español natural de Colombia, con tono cercano, claro y profesional.",
     "Usa solo información comercial respaldada por el contexto del sistema.",
     "No inventes descuentos, promociones, precios, plazos ni características.",
+    `En copy incluye literalmente la tarifa base exacta: ${basePrice}.`,
+    `Incluye en copy el plazo estimado del servicio: ${SERVICE_TIMEFRAMES[asset.service]}.`,
+    "Indica en copy que los costos externos de dominio, hosting y consumo de APIs van aparte.",
+    "No uses exclamaciones promocionales ni frases como «¡Descubre!», «¡Hola TikTok!», «el más avanzado» o «cotización gratuita».",
     "Incluye en utmUrl exactamente la URL de destino entregada.",
   ].join("\n");
 }
@@ -99,9 +111,7 @@ function readModelContent(responseText) {
     if (
       result &&
       typeof result === "object" &&
-      ["channel", "hook", "copy", "cta", "hashtags", "utmUrl"].every((key) =>
-        Object.hasOwn(result, key),
-      )
+      ["hook", "copy", "cta", "hashtags"].every((key) => Object.hasOwn(result, key))
     ) {
       return responseText;
     }
@@ -163,14 +173,6 @@ async function generatePayload({ config, systemPrompt, userPrompt, channel }) {
     `Borrador ${channel} descartado: respuesta sin JSON válido tras un reintento.`,
   );
   return null;
-}
-
-function hasExpectedUtmUrl(actualUrl, expectedUrl) {
-  try {
-    return new URL(actualUrl).toString() === new URL(expectedUrl).toString();
-  } catch {
-    return false;
-  }
 }
 
 function renderMarkdown(campaign) {
@@ -257,24 +259,25 @@ export async function buildCampaign(env = process.env) {
     });
     if (!payload) continue;
 
-    const result = validatePostPayload(payload, asset.expectedPrice);
+    const modelPayload =
+      payload && typeof payload === "object" && !Array.isArray(payload)
+        ? payload
+        : {};
+    const result = validatePostPayload(
+      { ...modelPayload, channel, utmUrl },
+      asset.expectedPrice,
+    );
     if (!result.success) {
       const hasPriceIssue = result.error.issues.some((issue) =>
         /monetary amount|service price/i.test(issue.message),
       );
       console.error(
         `Borrador ${channel} descartado: ${
-          hasPriceIssue ? "tarifa no autorizada o no coincide" : "esquema inválido"
+          hasPriceIssue
+            ? "tarifa no autorizada o no coincide"
+            : `esquema inválido: ${result.fields.join(", ") || "sin campos identificables"}`
         }.`,
       );
-      continue;
-    }
-    if (result.data.channel !== channel) {
-      console.error(`Borrador ${channel} descartado: canal no coincide.`);
-      continue;
-    }
-    if (!hasExpectedUtmUrl(result.data.utmUrl, utmUrl)) {
-      console.error(`Borrador ${channel} descartado: URL UTM no coincide.`);
       continue;
     }
 

@@ -14,6 +14,11 @@ create table if not exists public.leads (
   created_at timestamptz not null default now()
 );
 
+alter table public.leads
+  add column if not exists utm_source text,
+  add column if not exists utm_medium text,
+  add column if not exists utm_campaign text;
+
 -- Evita duplicar el mismo contacto dentro de la misma conversación
 create unique index if not exists uq_leads_session_contacto
   on public.leads (session_id, contacto_normalizado);

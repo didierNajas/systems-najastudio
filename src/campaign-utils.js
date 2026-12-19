@@ -12,12 +12,31 @@ const ALLOWED_EXTENSIONS = new Set([".png", ".jpg", ".webp", ".mp4"]);
 const ALLOWED_PRICES = new Set(Object.values(SERVICE_PRICES));
 const ALLOWED_ASPECTS = new Set(["4x5", "16x9", "9x16", null]);
 
+const hashtagSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .transform((hashtag) => {
+    const normalized = hashtag.replace(/[\s-]+/g, "");
+    return normalized.startsWith("#") ? normalized : `#${normalized}`;
+  });
+const hashtagArraySchema = z.array(hashtagSchema);
+const hashtagsSchema = z.union([
+  hashtagArraySchema,
+  z
+    .string()
+    .trim()
+    .min(1)
+    .transform((hashtags) => hashtags.split(/[\s,]+/).filter(Boolean))
+    .pipe(hashtagArraySchema.min(1)),
+]);
+
 const postSchema = z.object({
   channel: z.enum(CHANNELS),
   hook: z.string().trim().min(1),
   copy: z.string().trim().min(1),
   cta: z.string().trim().min(1),
-  hashtags: z.array(z.string().trim().min(1)),
+  hashtags: hashtagsSchema,
   utmUrl: z.string().url(),
 });
 
@@ -200,5 +219,16 @@ export function validatePostPayload(payload, expectedPrice) {
     }
   });
 
-  return schema.safeParse(payload);
+  const result = schema.safeParse(payload);
+  const fields = result.success
+    ? []
+    : [
+        ...new Set(
+          result.error.issues
+            .map((issue) => issue.path.join("."))
+            .filter(Boolean),
+        ),
+      ];
+
+  return { ...result, fields };
 }

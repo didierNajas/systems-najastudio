@@ -1,4 +1,5 @@
 const SESSION_STORAGE_KEY = "najas-systems-session-id";
+const UTM_PARAMETERS = ["utm_source", "utm_medium", "utm_campaign"];
 const INITIAL_GREETING = "¿En qué tipo de proyecto te gustaría trabajar?";
 
 export function getSessionId(
@@ -46,6 +47,26 @@ export function getChatErrorMessage(status) {
   return "No pudimos completar la solicitud. Inténtalo de nuevo.";
 }
 
+function getAttribution(windowRef) {
+  const searchParams = new URLSearchParams(windowRef.location.search);
+  const attribution = {};
+
+  for (const parameter of UTM_PARAMETERS) {
+    const storageKey = `najas-systems-${parameter}`;
+    const queryValue = searchParams.get(parameter);
+    if (queryValue) {
+      windowRef.sessionStorage.setItem(storageKey, queryValue);
+    }
+
+    const savedValue = windowRef.sessionStorage.getItem(storageKey);
+    if (savedValue) {
+      attribution[parameter] = savedValue;
+    }
+  }
+
+  return Object.keys(attribution).length > 0 ? attribution : undefined;
+}
+
 class ChatRequestError extends Error {
   constructor(status) {
     super(`Solicitud de chat rechazada: HTTP ${status}`);
@@ -90,6 +111,7 @@ export function initializeChat({
   const storage = windowRef.localStorage;
   const cryptoApi = windowRef.crypto;
   let sessionId = getSessionId(storage, cryptoApi);
+  const attribution = getAttribution(windowRef);
 
   function setChatOpen(open) {
     chatPanel.hidden = !open;
@@ -118,7 +140,11 @@ export function initializeChat({
         headers: {
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ sessionId, message }),
+        body: JSON.stringify({
+          sessionId,
+          message,
+          ...(attribution ? { attribution } : {}),
+        }),
       });
 
       if (!response.ok) {

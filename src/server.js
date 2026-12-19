@@ -58,6 +58,13 @@ const supabase = createClient(
 const chatRequestSchema = z.object({
   sessionId: z.string().trim().min(4).max(100),
   message: z.string().trim().min(1).max(1000),
+  attribution: z
+    .object({
+      utm_source: z.string().trim().min(1).max(100).optional(),
+      utm_medium: z.string().trim().min(1).max(100).optional(),
+      utm_campaign: z.string().trim().min(1).max(100).optional(),
+    })
+    .optional(),
 });
 
 async function saveMessage({ sessionId, role, content, source = null, latencyMs = null }) {
@@ -111,7 +118,7 @@ app.post("/api/chat", chatLimiter, async (req, res) => {
     });
   }
 
-  const { sessionId, message } = parsedBody.data;
+  const { sessionId, message, attribution } = parsedBody.data;
   await saveMessage({ sessionId, role: "user", content: message });
 
   const faqMatch = findBestFaq(message, faqItems);
@@ -200,6 +207,7 @@ app.post("/api/chat", chatLimiter, async (req, res) => {
           contacto: leadPayload.contacto,
           proyecto: leadPayload.proyecto,
           presupuesto_cop: leadPayload.presupuesto_cop,
+          ...attribution,
         },
         { onConflict: "session_id,contacto_normalizado" },
       );

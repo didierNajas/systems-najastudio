@@ -11,14 +11,17 @@ async function loadClient() {
 }
 
 function createStorage(initialValue = null) {
-  let value = initialValue;
+  const values = new Map();
+  if (initialValue !== null) {
+    values.set("najas-systems-session-id", initialValue);
+  }
   return {
-    getItem: () => value,
-    setItem: (_key, nextValue) => {
-      value = nextValue;
+    getItem: (key) => values.get(key) ?? null,
+    setItem: (key, nextValue) => {
+      values.set(key, nextValue);
     },
     get value() {
-      return value;
+      return values.get("najas-systems-session-id") ?? null;
     },
   };
 }
@@ -94,10 +97,12 @@ function createChatDom() {
   return { documentRef, elements, openChatButtons, quickQuestions };
 }
 
-function createWindowRef() {
+function createWindowRef({ search = "", sessionStorage = createStorage() } = {}) {
   const storage = createStorage();
   return {
     localStorage: storage,
+    sessionStorage,
+    location: { search },
     crypto: { randomUUID: () => `uuid-${Math.random()}` },
     storage,
   };
@@ -199,6 +204,49 @@ test("chat sends the API contract, renders safely, and shows a saved lead only f
   elements["chat-form"].trigger("submit", { preventDefault() {} });
   await new Promise((resolve) => setTimeout(resolve, 0));
   assert.equal(elements["lead-notice"].hidden, true);
+});
+
+test("chat persists URL attribution in session storage and sends it on later loads", async () => {
+  const { initializeChat } = await loadClient();
+  const sessionStorage = createStorage();
+  let capturedBody;
+  const fetchImpl = async (_url, options) => {
+    capturedBody = JSON.parse(options.body);
+    return { ok: true, json: async () => ({ reply: "Respuesta", leadSaved: false }) };
+  };
+
+  for (const search of [
+    "?utm_source=instagram&utm_medium=social&utm_campaign=navidad",
+    "",
+  ]) {
+    const { documentRef, elements } = createChatDom();
+    initializeChat({
+      documentRef,
+      windowRef: createWindowRef({ search, sessionStorage }),
+      fetchImpl,
+    });
+    elements["chat-input"].value = "Necesito una propuesta";
+    elements["chat-form"].trigger("submit", { preventDefault() {} });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+
+  assert.deepEqual(capturedBody.attribution, {
+    utm_source: "instagram",
+    utm_medium: "social",
+    utm_campaign: "navidad",
+  });
+  assert.equal(
+    sessionStorage.getItem("najas-systems-utm_source"),
+    "instagram",
+  );
+  assert.equal(
+    sessionStorage.getItem("najas-systems-utm_medium"),
+    "social",
+  );
+  assert.equal(
+    sessionStorage.getItem("najas-systems-utm_campaign"),
+    "navidad",
+  );
 });
 
 test("chat restores the send button and explains HTTP 429 and network errors", async () => {

@@ -51,12 +51,10 @@ test("buildCampaign retries invalid JSON once and saves unpublished drafts", asy
                 attempt === 1
                   ? "respuesta sin JSON"
                   : JSON.stringify({
-                      channel,
                       hook: "Una solución para tu negocio.",
                       copy: "Conoce nuestros servicios.",
                       cta: "Hablemos",
                       hashtags: ["#NajasSystems"],
-                      utmUrl,
                     }),
             },
           },
@@ -97,6 +95,24 @@ test("buildCampaign retries invalid JSON once and saves unpublished drafts", asy
           body.messages[0].content === expectedSystemPrompt,
       ),
     );
+    const editorialRequirements = [
+      ["instagram", "desde $950.000 COP", "1 a 2 semanas"],
+      ["linkedin", "desde $3.200.000 COP", "3 a 8 semanas"],
+      ["tiktok", "desde $1.800.000 COP", "1 a 3 semanas"],
+    ];
+    for (const [channel, price, timeframe] of editorialRequirements) {
+      const prompt = requests.find(({ body }) =>
+        body.messages.at(-1).content.includes(`Canal: ${channel}`),
+      ).body.messages.at(-1).content;
+      assert.ok(prompt.includes(price));
+      assert.ok(prompt.includes(timeframe));
+      assert.match(prompt, /costos externos de dominio, hosting y consumo de APIs.*aparte/i);
+      assert.match(prompt, /¡Descubre!/);
+      assert.match(prompt, /¡Hola TikTok!/);
+      assert.match(prompt, /el más avanzado/);
+      assert.match(prompt, /cotización gratuita/);
+      assert.match(prompt, /español natural de Colombia/i);
+    }
 
     const outputDir = path.join(assetsDir, "salidas");
     const latest = JSON.parse(
@@ -115,6 +131,10 @@ test("buildCampaign retries invalid JSON once and saves unpublished drafts", asy
       assert.equal(entry.status, "pending_review");
       assert.equal(entry.service, expectedPosts[entry.channel].service);
       assert.equal(entry.expectedPrice, expectedPosts[entry.channel].price);
+      assert.equal(
+        new URL(entry.utmUrl).searchParams.get("utm_source"),
+        entry.channel,
+      );
     }
     assert.ok(dailyJsonName);
     assert.ok(dailyMarkdownName);

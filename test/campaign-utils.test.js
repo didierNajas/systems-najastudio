@@ -127,6 +127,63 @@ test("validatePostPayload accepts the service price and ignores percentages", ()
   assert.equal(result.success, true);
 });
 
+test("validatePostPayload normalizes space- and comma-separated hashtags", () => {
+  const result = validatePostPayload(
+    {
+      channel: "instagram",
+      hook: "Invierte $950.000 COP en tu landing.",
+      copy: "Paga 50% para iniciar.",
+      cta: "Hablemos",
+      hashtags: "#NajasSystems #Landing, #Bogota",
+      utmUrl: "https://najas.example/?utm_source=instagram",
+    },
+    SERVICE_PRICES.landing,
+  );
+
+  assert.equal(result.success, true);
+  assert.deepEqual(result.data.hashtags, [
+    "#NajasSystems",
+    "#Landing",
+    "#Bogota",
+  ]);
+});
+
+test("validatePostPayload removes spaces and hyphens and adds hashtag prefixes", () => {
+  const result = validatePostPayload(
+    {
+      channel: "instagram",
+      hook: "Invierte $950.000 COP en tu landing.",
+      copy: "Paga 50% para iniciar.",
+      cta: "Hablemos",
+      hashtags: ["apisa medida", "landingpage", "#chat-ia"],
+      utmUrl: "https://najas.example/?utm_source=instagram",
+    },
+    SERVICE_PRICES.landing,
+  );
+
+  assert.equal(result.success, true);
+  assert.deepEqual(result.data.hashtags, [
+    "#apisamedida",
+    "#landingpage",
+    "#chatia",
+  ]);
+});
+
+test("validatePostPayload reports missing field names without values", () => {
+  const result = validatePostPayload(
+    {
+      channel: "instagram",
+      copy: "Conoce nuestros servicios.",
+      cta: "Hablemos",
+      hashtags: ["#NajasSystems"],
+    },
+    SERVICE_PRICES.landing,
+  );
+
+  assert.equal(result.success, false);
+  assert.deepEqual(result.fields, ["hook", "utmUrl"]);
+});
+
 test("validatePostPayload rejects unknown and mismatched monetary amounts", () => {
   const payload = {
     channel: "instagram",

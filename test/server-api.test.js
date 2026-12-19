@@ -142,9 +142,15 @@ test("chat validates and saves optional attribution with valid leads", async (t)
     utm_medium: "social",
     utm_campaign: "navidad",
   };
+  const camelCaseAttribution = {
+    utmSource: "linkedin",
+    utmMedium: "social",
+    utmCampaign: "najas-systems-studio-2026-12-17",
+  };
   for (const [index, extraBody] of [
     [1, { attribution }],
-    [2, {}],
+    [2, { attribution: camelCaseAttribution }],
+    [3, {}],
   ]) {
     const chatResponse = await fetch(`http://127.0.0.1:${apiPort}/api/chat`, {
       method: "POST",
@@ -159,16 +165,26 @@ test("chat validates and saves optional attribution with valid leads", async (t)
     assert.equal((await chatResponse.json()).leadSaved, true);
   }
 
-  assert.equal(leadUpserts.length, 2);
-  assert.deepEqual(
-    {
-      utm_source: leadUpserts[0].utm_source,
-      utm_medium: leadUpserts[0].utm_medium,
-      utm_campaign: leadUpserts[0].utm_campaign,
-    },
-    attribution,
-  );
-  assert.equal("utm_source" in leadUpserts[1], false);
-  assert.equal("utm_medium" in leadUpserts[1], false);
-  assert.equal("utm_campaign" in leadUpserts[1], false);
+  assert.equal(leadUpserts.length, 3);
+  for (const [upsert, expected] of [
+    [leadUpserts[0], attribution],
+    [
+      leadUpserts[1],
+      {
+        utm_source: camelCaseAttribution.utmSource,
+        utm_medium: camelCaseAttribution.utmMedium,
+        utm_campaign: camelCaseAttribution.utmCampaign,
+      },
+    ],
+  ]) {
+    assert.equal(upsert.utm_source, expected.utm_source);
+    assert.equal(upsert.utm_medium, expected.utm_medium);
+    assert.equal(upsert.utm_campaign, expected.utm_campaign);
+    assert.notEqual(upsert.utm_source, null);
+    assert.notEqual(upsert.utm_medium, null);
+    assert.notEqual(upsert.utm_campaign, null);
+  }
+  assert.equal("utm_source" in leadUpserts[2], false);
+  assert.equal("utm_medium" in leadUpserts[2], false);
+  assert.equal("utm_campaign" in leadUpserts[2], false);
 });

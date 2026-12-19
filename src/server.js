@@ -63,7 +63,24 @@ const chatRequestSchema = z.object({
       utm_source: z.string().trim().min(1).max(100).optional(),
       utm_medium: z.string().trim().min(1).max(100).optional(),
       utm_campaign: z.string().trim().min(1).max(100).optional(),
+      utmSource: z.string().trim().min(1).max(100).optional(),
+      utmMedium: z.string().trim().min(1).max(100).optional(),
+      utmCampaign: z.string().trim().min(1).max(100).optional(),
     })
+    .transform(
+      ({
+        utm_source,
+        utm_medium,
+        utm_campaign,
+        utmSource,
+        utmMedium,
+        utmCampaign,
+      }) => ({
+        utm_source: utm_source ?? utmSource,
+        utm_medium: utm_medium ?? utmMedium,
+        utm_campaign: utm_campaign ?? utmCampaign,
+      }),
+    )
     .optional(),
 });
 

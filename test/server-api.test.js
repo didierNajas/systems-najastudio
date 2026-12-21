@@ -326,3 +326,77 @@ test("serverless import stays healthy and reports incomplete configuration", asy
   );
   assert.equal(packageJson.main, "src/server.js");
 });
+
+test("chat returns 503 when the Supabase URL is not HTTP(S)", async (t) => {
+  const serverProcess = spawn(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `
+        import { app } from "./src/server.js";
+        const server = app.listen(0, "127.0.0.1", () => {
+          console.log(server.address().port);
+        });
+      `,
+    ],
+    {
+      cwd: rootDir,
+      env: {
+        ...process.env,
+        VERCEL: "1",
+        LOCAL_AI_URL: "http://127.0.0.1:1/v1/chat/completions",
+        LOCAL_AI_API_KEY: "test-key",
+        LOCAL_AI_MODEL: "test-model",
+        SUPABASE_URL: "ftp://invalid.example",
+        SUPABASE_SERVICE_ROLE_KEY: "test-service-role-key",
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+    },
+  );
+  let serverOutput = "";
+  serverProcess.stdout.setEncoding("utf8");
+  serverProcess.stderr.setEncoding("utf8");
+  serverProcess.stdout.on("data", (chunk) => {
+    serverOutput += chunk;
+  });
+  serverProcess.stderr.on("data", (chunk) => {
+    serverOutput += chunk;
+  });
+
+  t.after(async () => {
+    if (serverProcess.exitCode === null) {
+      await new Promise((resolve) => {
+        serverProcess.once("exit", resolve);
+        serverProcess.kill();
+      });
+    }
+  });
+
+  const port = await new Promise((resolve, reject) => {
+    serverProcess.stdout.on("data", (chunk) => {
+      const match = chunk.match(/\b(\d+)\r?\n/);
+      if (match) {
+        resolve(Number(match[1]));
+      }
+    });
+    serverProcess.once("error", reject);
+    serverProcess.once("exit", (code) => {
+      reject(new Error(`Imported server exited with ${code}: ${serverOutput}`));
+    });
+  });
+
+  const healthResponse = await fetch(`http://127.0.0.1:${port}/api/health`);
+  assert.equal(healthResponse.status, 200);
+  assert.deepEqual(await healthResponse.json(), { status: "ok" });
+
+  const chatResponse = await fetch(`http://127.0.0.1:${port}/api/chat`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ sessionId: "web-session", message: "Hola" }),
+  });
+  assert.equal(chatResponse.status, 503);
+  assert.deepEqual(await chatResponse.json(), {
+    error: "Configuracion incompleta del servidor",
+  });
+});

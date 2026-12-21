@@ -72,17 +72,34 @@ if (missingConfigFiles.length > 0) {
 
 const configurationIncomplete =
   missingEnvironmentVariables.length > 0 || missingConfigFiles.length > 0;
-const supabaseUrl = process.env.SUPABASE_URL?.trim();
-const supabaseServiceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
-const supabase =
-  supabaseUrl && supabaseServiceRoleKey
-    ? createClient(supabaseUrl, supabaseServiceRoleKey, {
+let supabaseClient;
+
+function getSupabaseClient() {
+  const supabaseUrl = process.env.SUPABASE_URL?.trim();
+  const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+  if (
+    !supabaseUrl ||
+    !/^https?:\/\//i.test(supabaseUrl) ||
+    !serviceRoleKey
+  ) {
+    return null;
+  }
+
+  if (!supabaseClient) {
+    try {
+      supabaseClient = createClient(supabaseUrl, serviceRoleKey, {
         auth: {
           persistSession: false,
           autoRefreshToken: false,
         },
-      })
-    : null;
+      });
+    } catch {
+      return null;
+    }
+  }
+
+  return supabaseClient;
+}
 
 const chatRequestSchema = z.object({
   sessionId: z.string().trim().min(4).max(100),
@@ -113,7 +130,10 @@ const chatRequestSchema = z.object({
     .optional(),
 });
 
-async function saveMessage({ sessionId, role, content, source = null, latencyMs = null }) {
+async function saveMessage(
+  supabase,
+  { sessionId, role, content, source = null, latencyMs = null },
+) {
   const { error } = await supabase.from("chat_messages").insert({
     session_id: sessionId,
     role,
@@ -170,6 +190,13 @@ app.post("/api/chat", chatLimiter, async (req, res) => {
     });
   }
 
+  const supabase = getSupabaseClient();
+  if (!supabase) {
+    return res.status(503).json({
+      error: "Configuracion incompleta del servidor",
+    });
+  }
+
   const startedAt = Date.now();
   const parsedBody = chatRequestSchema.safeParse(req.body);
 
@@ -180,12 +207,12 @@ app.post("/api/chat", chatLimiter, async (req, res) => {
   }
 
   const { sessionId, message, attribution } = parsedBody.data;
-  await saveMessage({ sessionId, role: "user", content: message });
+  await saveMessage(supabase, { sessionId, role: "user", content: message });
 
   const faqMatch = findBestFaq(message, faqItems);
   if (faqMatch) {
     const latencyMs = Date.now() - startedAt;
-    await saveMessage({
+    await saveMessage(supabase, {
       sessionId,
       role: "assistant",
       content: faqMatch.answer,
@@ -285,7 +312,7 @@ app.post("/api/chat", chatLimiter, async (req, res) => {
       "Gracias, ya registramos tus datos. Nuestro equipo te contactará pronto con la cotización formal.";
     const latencyMs = Date.now() - startedAt;
 
-    await saveMessage({
+    await saveMessage(supabase, {
       sessionId,
       role: "assistant",
       content: replyText,
@@ -315,7 +342,7 @@ app.post("/api/chat", chatLimiter, async (req, res) => {
       "En este momento estoy teniendo una demora técnica. Si quieres, compárteme tu nombre, WhatsApp o correo, tipo de proyecto y presupuesto aproximado en COP para enviarte la cotización formal.";
     const latencyMs = Date.now() - startedAt;
 
-    await saveMessage({
+    await saveMessage(supabase, {
       sessionId,
       role: "assistant",
       content: fallbackReply,

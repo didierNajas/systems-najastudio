@@ -308,6 +308,18 @@ app.post("/api/webhooks/lead-created", async (req, res) => {
     return res.status(401).json({ error: "No autorizado" });
   }
 
+  const lead = req.body?.record ?? req.body ?? {};
+  const oldRecord = req.body?.old_record;
+  if (
+    req.body?.type === "UPDATE" &&
+    lead?.project_brief !== undefined &&
+    oldRecord?.project_brief !== undefined &&
+    JSON.stringify(lead.project_brief) ===
+      JSON.stringify(oldRecord.project_brief)
+  ) {
+    return res.status(200).json({ ok: true, skipped: true });
+  }
+
   const discordWebhookUrl = process.env.DISCORD_WEBHOOK_URL;
   if (
     !discordWebhookUrl?.startsWith(
@@ -319,7 +331,6 @@ app.post("/api/webhooks/lead-created", async (req, res) => {
       .json({ error: "Notificaciones no configuradas" });
   }
 
-  const lead = req.body?.record ?? req.body ?? {};
   const fields = [
     ["Nombre", lead?.nombre],
     ["Contacto", lead?.contacto],
@@ -330,15 +341,46 @@ app.post("/api/webhooks/lead-created", async (req, res) => {
     ["UTM campaign", lead?.utm_campaign],
     ["Session ID", lead?.session_id],
   ];
+  if (lead?.session_id !== undefined && lead.session_id !== null) {
+    fields.push([
+      "Comando de exportación",
+      `node --env-file=.env src/export-copilot-spec.js ${lead.session_id}`,
+    ]);
+  }
+  if (lead?.attachments_count !== undefined) {
+    fields.push(["Attachments count", lead.attachments_count]);
+  }
+  for (const [key, label] of [
+    ["resumen", "Plan técnico - resumen"],
+    ["tipo_servicio", "Plan técnico - tipo de servicio"],
+    ["stack_sugerido", "Plan técnico - stack sugerido"],
+    ["modulos", "Plan técnico - módulos"],
+    ["hallazgos_visuales", "Plan técnico - hallazgos visuales"],
+    ["dudas_abiertas", "Plan técnico - dudas abiertas"],
+  ]) {
+    const value = lead?.project_brief?.[key];
+    if (value !== undefined && value !== null) {
+      fields.push([label, value]);
+    }
+  }
   const text = [
     "Nuevo prospecto",
     ...fields.map(
       ([label, value]) =>
-        `${label}: ${String(value ?? "No especificado").replace(/\s+/g, " ").trim()}`,
+        `${label}: ${String(
+          value === undefined || value === null
+            ? "No especificado"
+            : typeof value === "object"
+              ? JSON.stringify(value)
+              : value,
+        )
+          .replace(/\s+/g, " ")
+          .trim()}`,
     ),
   ]
     .join("\n")
-    .slice(0, 1900);
+    .slice(0, 1900)
+    .replace(/[\uD800-\uDBFF]$/, "");
 
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 8000);

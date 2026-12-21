@@ -29,6 +29,7 @@ async function getAvailablePort() {
 }
 
 async function close(server) {
+  server.closeAllConnections?.();
   await new Promise((resolve, reject) =>
     server.close((error) => (error ? reject(error) : resolve())),
   );
@@ -140,6 +141,15 @@ test("lead-created webhook authenticates requests and notifies Discord", async (
           utm_medium: "social",
           utm_campaign: "navidad",
           session_id: "session-123",
+          attachments_count: 2,
+          project_brief: {
+            resumen: "Tienda de productos artesanales",
+            tipo_servicio: "E-commerce",
+            stack_sugerido: ["Node.js", "PostgreSQL"],
+            modulos: ["Catálogo", "Pagos"],
+            hallazgos_visuales: ["Diseño adaptable"],
+            dudas_abiertas: ["¿Cuántos productos iniciales?"],
+          },
         },
       }),
     },
@@ -155,6 +165,10 @@ test("lead-created webhook authenticates requests and notifies Discord", async (
   const discordPayload = JSON.parse(discordRequests[0].options.body);
   assert.equal(discordPayload.allowed_mentions.parse.length, 0);
   assert.ok(discordPayload.content.length <= 1900);
+  assert.doesNotMatch(
+    discordPayload.content,
+    /test-webhook-secret|test-token/,
+  );
   for (const value of [
     "Ana",
     "ana@example.com",
@@ -164,9 +178,45 @@ test("lead-created webhook authenticates requests and notifies Discord", async (
     "social",
     "navidad",
     "session-123",
+    "Attachments count: 2",
+    "Plan técnico - resumen: Tienda de productos artesanales",
+    "Plan técnico - tipo de servicio: E-commerce",
+    'Plan técnico - stack sugerido: ["Node.js","PostgreSQL"]',
+    'Plan técnico - módulos: ["Catálogo","Pagos"]',
+    'Plan técnico - hallazgos visuales: ["Diseño adaptable"]',
+    'Plan técnico - dudas abiertas: ["¿Cuántos productos iniciales?"]',
+    "node --env-file=.env src/export-copilot-spec.js session-123",
   ]) {
     assert.ok(discordPayload.content.includes(value));
   }
+
+  const updateWithoutBriefChangesResponse = await originalFetch(
+    `${apiUrl}/api/webhooks/lead-created`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-webhook-secret": "test-webhook-secret",
+      },
+      body: JSON.stringify({
+        type: "UPDATE",
+        record: {
+          session_id: "session-123",
+          project_brief: { resumen: "Mismo plan" },
+        },
+        old_record: {
+          session_id: "session-123",
+          project_brief: { resumen: "Mismo plan" },
+        },
+      }),
+    },
+  );
+  assert.equal(updateWithoutBriefChangesResponse.status, 200);
+  assert.deepEqual(await updateWithoutBriefChangesResponse.json(), {
+    ok: true,
+    skipped: true,
+  });
+  assert.equal(discordRequests.length, 1);
 
   const longLeadResponse = await originalFetch(
     `${apiUrl}/api/webhooks/lead-created`,
@@ -176,15 +226,16 @@ test("lead-created webhook authenticates requests and notifies Discord", async (
         "Content-Type": "application/json",
         "x-webhook-secret": "test-webhook-secret",
       },
-      body: JSON.stringify({ nombre: "N".repeat(2500) }),
+      body: JSON.stringify({ nombre: `${"N".repeat(1899)}${"😀".repeat(300)}` }),
     },
   );
   assert.equal(longLeadResponse.status, 200);
   assert.equal(discordRequests.length, 2);
-  assert.equal(
-    JSON.parse(discordRequests[1].options.body).content.length,
-    1900,
-  );
+  const truncatedDiscordContent = JSON.parse(
+    discordRequests[1].options.body,
+  ).content;
+  assert.equal(truncatedDiscordContent.length, 1900);
+  assert.doesNotMatch(truncatedDiscordContent, /[\uD800-\uDBFF]$/);
 
   discordResponseOk = false;
   const discordErrorResponse = await originalFetch(

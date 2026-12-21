@@ -146,7 +146,7 @@ async function saveMessage(
   }
 }
 
-export const app = express();
+const app = express();
 
 app.use(
   cors({
@@ -366,4 +366,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   });
 }
 
-export default app;
+export { app };
+
+export default function handler(req, res) {
+  return app(req, res);
+}

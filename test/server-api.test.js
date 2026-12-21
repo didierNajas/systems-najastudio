@@ -49,6 +49,11 @@ function respondJson(response, status, value) {
   response.end(JSON.stringify(value));
 }
 
+test("serverless default export is a function", async () => {
+  const { default: defaultExport } = await import("../src/server.js");
+  assert.equal(typeof defaultExport, "function");
+});
+
 test("chat validates and saves optional attribution with valid leads", async (t) => {
   const leadUpserts = [];
   const supabaseServer = createHttpServer(async (request, response) => {
@@ -222,9 +227,9 @@ test("serverless import stays healthy and reports incomplete configuration", asy
       "--input-type=module",
       "-e",
       `
-        import app, { app as namedApp } from "./deployed/src/server.js";
-        if (app !== namedApp) throw new Error("Default export does not match app");
-        const server = app.listen(0, "127.0.0.1", () => {
+        import handler, { app as namedApp } from "./deployed/src/server.js";
+        if (typeof handler !== "function") throw new Error("Default export is not a function");
+        const server = namedApp.listen(0, "127.0.0.1", () => {
           console.log(server.address().port);
         });
       `,

@@ -11,6 +11,14 @@ import { extractLeadData, findBestFaq } from "./chat-utils.js";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, "..");
 
+function readConfigFile(filename) {
+  const moduleConfigPath = path.join(rootDir, "config", filename);
+  const configPath = fs.existsSync(moduleConfigPath)
+    ? moduleConfigPath
+    : path.join(process.cwd(), "config", filename);
+  return fs.readFileSync(configPath, "utf8");
+}
+
 const requiredEnv = [
   "LOCAL_AI_URL",
   "LOCAL_AI_API_KEY",
@@ -37,12 +45,8 @@ const LOCAL_AI_API_KEY = process.env.LOCAL_AI_API_KEY.trim();
 const LOCAL_AI_MODEL = process.env.LOCAL_AI_MODEL.trim();
 const LOCAL_AI_TIMEOUT_MS = Number(process.env.LOCAL_AI_TIMEOUT_MS || 30000);
 
-const systemPrompt = fs
-  .readFileSync(path.join(rootDir, "config", "system-prompt.md"), "utf8")
-  .trim();
-const faqItems = JSON.parse(
-  fs.readFileSync(path.join(rootDir, "config", "faq.json"), "utf8"),
-);
+const systemPrompt = readConfigFile("system-prompt.md").trim();
+const faqItems = JSON.parse(readConfigFile("faq.json"));
 
 const supabase = createClient(
   process.env.SUPABASE_URL.trim(),
@@ -97,7 +101,7 @@ async function saveMessage({ sessionId, role, content, source = null, latencyMs 
   }
 }
 
-const app = express();
+export const app = express();
 
 app.use(
   cors({
@@ -289,6 +293,8 @@ app.post("/api/chat", chatLimiter, async (req, res) => {
   }
 });
 
-app.listen(PORT, () => {
-  console.log(`Najas Systems Studio API escuchando en http://localhost:${PORT}`);
-});
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  app.listen(PORT, () => {
+    console.log(`Najas Systems Studio API escuchando en http://localhost:${PORT}`);
+  });
+}

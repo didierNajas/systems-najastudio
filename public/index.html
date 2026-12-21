@@ -7,15 +7,22 @@
       name="description"
       content="Najas Systems Studio crea sitios web, sistemas a medida y automatizaciones con IA desde Bogotá, Colombia."
     />
-    <meta name="theme-color" content="#090d12" />
+    <meta property="og:title" content="Najas Systems Studio | Software a medida" />
+    <meta
+      property="og:description"
+      content="Najas Systems Studio crea sitios web, sistemas a medida y automatizaciones con IA desde Bogotá, Colombia."
+    />
+    <meta property="og:type" content="website" />
+    <meta name="theme-color" content="#000000" />
     <title>Najas Systems Studio | Software a medida</title>
+    <link rel="icon" type="image/jpeg" href="./assets/brand-owl.jpg" />
     <link rel="stylesheet" href="./styles.css" />
     <script type="module" src="./app.js"></script>
   </head>
   <body>
     <header class="site-header">
       <a class="brand" href="#inicio" aria-label="Najas Systems Studio, inicio">
-        <span class="brand-mark" aria-hidden="true">N</span>
+        <img class="brand-mark" src="./assets/brand-owl.jpg" alt="" aria-hidden="true" />
         <span class="brand-copy">
           <strong>Najas Systems Studio</strong>
           <span>Najas Systems</span>
@@ -142,10 +149,95 @@
         <p class="pricing-note">Tarifas base de referencia. El valor final se define según el alcance de cada proyecto.</p>
       </section>
 
+      <section class="section-shell projects-section" id="proyectos" aria-labelledby="projects-title">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">02 — Trabajo real</p>
+            <h2 id="projects-title">Proyectos y sistemas reales</h2>
+          </div>
+          <p class="section-intro">
+            Una muestra de interfaces y herramientas construidas para necesidades distintas. Las cifras visibles en las capturas son de demostración.
+          </p>
+        </div>
+        <div class="project-grid">
+          <article class="project-card">
+            <img
+              class="project-image"
+              src="./assets/demo-panel.png"
+              alt="Panel demostrativo de analítica con gráficos de actividad y distribución por categoría."
+              loading="lazy"
+            />
+            <div class="project-card-content">
+              <p class="project-category">Analítica · panel demostrativo</p>
+              <h3>Panel de analítica</h3>
+              <p>Vista de actividad y distribución por categoría con series de muestra, no métricas de producción.</p>
+              <ul class="project-stack" aria-label="Tecnologías del panel de analítica">
+                <li>Java</li>
+                <li>Spring Boot</li>
+                <li>SQL</li>
+              </ul>
+            </div>
+          </article>
+          <article class="project-card">
+            <img
+              class="project-image"
+              src="./assets/historias-catalogo.png"
+              alt="Catálogo de café con tarjetas de productos, imágenes y navegación de tienda."
+              loading="lazy"
+            />
+            <div class="project-card-content">
+              <p class="project-category">Comercio · catálogo de productos</p>
+              <h3>Historias de Café</h3>
+              <p>Catálogo visual de cafés con fichas de producto, imágenes y navegación de tienda.</p>
+              <ul class="project-stack" aria-label="Tecnologías del catálogo">
+                <li>Node.js</li>
+                <li>SQL</li>
+              </ul>
+            </div>
+          </article>
+          <article class="project-card">
+            <img
+              class="project-image"
+              src="./assets/historias-dashboard.png"
+              alt="Panel administrativo de Historias de Café con indicadores, actividad reciente y productos destacados; valores de demostración."
+              loading="lazy"
+            />
+            <div class="project-card-content">
+              <p class="project-category">Administración · dashboard</p>
+              <h3>Gestión de cafetería</h3>
+              <p>Panel administrativo con indicadores visuales, actividad reciente y productos destacados; cifras de ejemplo.</p>
+              <ul class="project-stack" aria-label="Tecnologías del panel de cafetería">
+                <li>Java</li>
+                <li>Spring Boot</li>
+                <li>SQL</li>
+              </ul>
+            </div>
+          </article>
+          <article class="project-card">
+            <img
+              class="project-image"
+              src="./assets/vetcare-sistema.png"
+              alt="Panel de gestión veterinaria VetCare con navegación lateral y datos de mascotas anonimizados."
+              loading="lazy"
+            />
+            <div class="project-card-content">
+              <p class="project-category">Salud animal · sistema de gestión</p>
+              <h3>VetCare</h3>
+              <p>Vista del módulo de mascotas y navegación del sistema; los datos personales se anonimizaron en la captura.</p>
+              <ul class="project-stack" aria-label="Tecnologías del sistema veterinario">
+                <li>Java</li>
+                <li>Spring Boot</li>
+                <li>SQL</li>
+              </ul>
+            </div>
+          </article>
+        </div>
+      </section>
+
       <section class="terms-section" id="proceso">
         <div class="section-shell terms-layout">
           <div class="terms-heading">
-            <p class="eyebrow">02 — Sin sorpresas</p>
+            <p class="eyebrow">03 — Sin sorpresas</p>
             <h2>Condiciones<br />transparentes.</h2>
             <p>
               Acordamos alcance, tiempos y entregables antes de empezar. Así sabes qué esperar en cada etapa.
@@ -166,14 +258,14 @@
               <span class="term-number">02</span>
               <div>
                 <h3>Pagos por etapas</h3>
-                <p>50% anticipo / 50% contra entrega. En Colombia: transferencia bancaria, Nequi, Daviplata, Bre-B y PSE.</p>
+                <p>Pago 50%/50%: 50% anticipo / 50% contra entrega. En Colombia: transferencia bancaria, Nequi, Daviplata, Bre-B y PSE.</p>
               </div>
             </article>
             <article class="term-item">
               <span class="term-number">03</span>
               <div>
                 <h3>Soporte incluido</h3>
-                <p>30 días calendario de soporte para corregir bugs del desarrollo entregado.</p>
+                <p>30 días de soporte calendario para corregir bugs del desarrollo entregado.</p>
               </div>
             </article>
           </div>
@@ -182,7 +274,7 @@
 
       <section class="section-shell stack-section" aria-labelledby="stack-title">
         <div class="stack-heading">
-          <p class="eyebrow">03 — Herramientas</p>
+          <p class="eyebrow">04 — Herramientas</p>
           <h2 id="stack-title">Tecnología confiable.<br /><span>Elegida para cada reto.</span></h2>
         </div>
         <div class="stack-content">
@@ -202,8 +294,12 @@
       <p>Bogotá, Colombia <span aria-hidden="true">·</span> Atención local y remota</p>
       <div class="footer-links">
         <button class="footer-chat-link" type="button" data-open-chat>Hablemos <span aria-hidden="true">↗</span></button>
-        <!-- Reemplazar #portafolio por la URL final del portafolio personal. -->
-        <a class="portfolio-link" href="#portafolio">Portafolio personal <span aria-hidden="true">↗</span></a>
+        <a
+          class="portfolio-link"
+          href="https://didiernajas.github.io/Portafolio-Didier-Najas/index.html"
+          target="_blank"
+          rel="noopener noreferrer"
+        >Portafolio personal <span aria-hidden="true">↗</span></a>
       </div>
     </footer>
 

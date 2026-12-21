@@ -1,13 +1,7 @@
 {
   "functions": {
-    "api/index.js": {
-      "includeFiles": "config/**"
+    "src/server.js": {
+      "includeFiles": "{config,public}/**"
     }
-  },
-  "rewrites": [
-    {
-      "source": "/api/(.*)",
-      "destination": "/api/index.js"
-    }
-  ]
+  }
 }

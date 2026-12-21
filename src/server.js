@@ -140,7 +140,16 @@ app.use(
 );
 
 app.use(express.json({ limit: "32kb" }));
-app.use(express.static(path.join(__dirname, "..", "public")));
+const modulePublicPath = path.join(rootDir, "public");
+const publicPath = fs.existsSync(modulePublicPath)
+  ? modulePublicPath
+  : path.join(process.cwd(), "public");
+
+app.get("/favicon.ico", (_req, res) => {
+  res.sendStatus(204);
+});
+
+app.use(express.static(publicPath));
 
 const chatLimiter = rateLimit({
   windowMs: 60 * 1000,
@@ -329,3 +338,5 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     console.log(`Najas Systems Studio API escuchando en http://localhost:${PORT}`);
   });
 }
+
+export default app;

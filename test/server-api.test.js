@@ -8,6 +8,7 @@ import {
   mkdirSync,
   readFileSync,
   rmSync,
+  writeFileSync,
 } from "node:fs";
 import path from "node:path";
 import test from "node:test";
@@ -199,9 +200,17 @@ test("chat validates and saves optional attribution with valid leads", async (t)
 
 test("serverless import stays healthy and reports incomplete configuration", async (t) => {
   const tempRoot = mkdtempSync(path.join(rootDir, ".serverless-test-"));
-  const tempSrc = path.join(tempRoot, "src");
-  mkdirSync(tempSrc);
-  copyFileSync(path.join(rootDir, "src", "server.js"), path.join(tempSrc, "server.js"));
+  const tempSrc = path.join(tempRoot, "deployed", "src");
+  mkdirSync(tempSrc, { recursive: true });
+  mkdirSync(path.join(tempRoot, "public"));
+  writeFileSync(
+    path.join(tempRoot, "public", "index.html"),
+    "<!doctype html><title>cwd static fallback</title>",
+  );
+  copyFileSync(
+    path.join(rootDir, "src", "server.js"),
+    path.join(tempSrc, "server.js"),
+  );
   copyFileSync(
     path.join(rootDir, "src", "chat-utils.js"),
     path.join(tempSrc, "chat-utils.js"),
@@ -213,7 +222,8 @@ test("serverless import stays healthy and reports incomplete configuration", asy
       "--input-type=module",
       "-e",
       `
-        import { app } from "./src/server.js";
+        import app, { app as namedApp } from "./deployed/src/server.js";
+        if (app !== namedApp) throw new Error("Default export does not match app");
         const server = app.listen(0, "127.0.0.1", () => {
           console.log(server.address().port);
         });
@@ -271,6 +281,16 @@ test("serverless import stays healthy and reports incomplete configuration", asy
   assert.equal(healthResponse.status, 200);
   assert.deepEqual(await healthResponse.json(), { status: "ok" });
 
+  const rootResponse = await fetch(`http://127.0.0.1:${port}/`);
+  assert.equal(rootResponse.status, 200);
+  assert.match(await rootResponse.text(), /cwd static fallback/);
+
+  const faviconResponse = await fetch(
+    `http://127.0.0.1:${port}/favicon.ico`,
+  );
+  assert.equal(faviconResponse.status, 204);
+  assert.equal(await faviconResponse.text(), "");
+
   const chatResponse = await fetch(`http://127.0.0.1:${port}/api/chat`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -295,8 +315,14 @@ test("serverless import stays healthy and reports incomplete configuration", asy
   const vercelConfig = JSON.parse(
     readFileSync(fileURLToPath(new URL("../vercel.json", import.meta.url)), "utf8"),
   );
-  assert.equal(vercelConfig.functions["api/index.js"].includeFiles, "config/**");
-  assert.deepEqual(vercelConfig.rewrites, [
-    { source: "/api/(.*)", destination: "/api/index.js" },
-  ]);
+  assert.equal(
+    vercelConfig.functions["src/server.js"].includeFiles,
+    "{config,public}/**",
+  );
+  assert.equal("rewrites" in vercelConfig, false);
+
+  const packageJson = JSON.parse(
+    readFileSync(fileURLToPath(new URL("../package.json", import.meta.url)), "utf8"),
+  );
+  assert.equal(packageJson.main, "src/server.js");
 });

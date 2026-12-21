@@ -1,0 +1,62 @@
+[
+  {
+    "id": "precio-landing-page-sitio-web",
+    "keywords": ["precio landing", "costo landing", "precio sitio web", "cuanto vale web", "landing page"],
+    "question": "¿Cuánto cuesta una landing page o sitio web?",
+    "answer": "El precio base es desde $950.000 COP, incluyendo diseño responsivo, optimización básica de velocidad/SEO e integración con WhatsApp o formulario. El valor definitivo se confirma en la cotización formal y no incluye costos externos como dominio o hosting."
+  },
+  {
+    "id": "tiempo-entrega-sistemas-apis",
+    "keywords": ["tiempo entrega", "cuanto tarda", "sistema web", "api a medida", "semanas"],
+    "question": "¿Cuánto tiempo tarda desarrollar un sistema web o una API a medida?",
+    "answer": "El tiempo estimado es de 3 a 8 semanas según el alcance y el precio base es desde $3.200.000 COP. Incluye backend en Java (Spring Boot) o Node.js, base de datos, autenticación y panel administrativo o documentación de API."
+  },
+  {
+    "id": "precio-automatizacion-chat-ia",
+    "keywords": ["precio chatbot", "precio ia", "costo automatizacion", "chatbot whatsapp", "chat con ia"],
+    "question": "¿Cuál es el precio y tiempo de entrega de un chat con IA o automatización?",
+    "answer": "El precio base es desde $1.800.000 COP con un tiempo estimado de entrega de 1 a 3 semanas. No incluye costos externos de terceros como el consumo de APIs de IA o servidores."
+  },
+  {
+    "id": "forma-pago-anticipo",
+    "keywords": ["forma de pago", "anticipo", "contra entrega", "porcentaje", "como se paga"],
+    "question": "¿Cómo es la forma de pago para iniciar un proyecto?",
+    "answer": "Trabajamos con un esquema de 50% de anticipo al iniciar el proyecto y 50% contra entrega, una vez aprobado en el entorno de pruebas o listo para publicación."
+  },
+  {
+    "id": "medios-pago-colombia",
+    "keywords": ["medios de pago", "nequi", "bancolombia", "pse", "daviplata", "bre-b"],
+    "question": "¿Qué medios de pago aceptan en Colombia?",
+    "answer": "Aceptamos transferencia bancaria (Bancolombia, Davivienda, etc.), Nequi, Daviplata, Bre-B y PSE."
+  },
+  {
+    "id": "garantia-soporte-post-entrega",
+    "keywords": ["garantia", "soporte", "errores", "bugs", "30 dias"],
+    "question": "¿Incluyen garantía o soporte después de publicar el proyecto?",
+    "answer": "Sí, incluimos 30 días calendario de soporte técnico sin costo adicional para corregir errores (bugs) propios del desarrollo entregado. Los cambios de alcance o nuevas funcionalidades se cotizan por aparte."
+  },
+  {
+    "id": "costos-externos-hosting-dominio",
+    "keywords": ["hosting", "dominio", "servidores", "nube", "costos externos"],
+    "question": "¿Los precios incluyen dominio, hosting o consumo de APIs?",
+    "answer": "No, los precios base son de referencia y no incluyen costos externos de terceros como dominio, hosting, servidores en la nube o consumo de APIs de IA."
+  },
+  {
+    "id": "atencion-presencial-remota",
+    "keywords": ["bogota", "remoto", "presencial", "ubicacion", "otras ciudades"],
+    "question": "¿Trabajan solo en Bogotá o atienden clientes en otras ciudades?",
+    "answer": "Estamos ubicados en Bogotá, Colombia, y ofrecemos tanto atención presencial local como servicio remoto a nivel nacional e internacional."
+  },
+  {
+    "id": "tecnologias-desarrollo-backend",
+    "keywords": ["java", "spring boot", "node", "tecnologias", "base de datos"],
+    "question": "¿Qué tecnologías usan para sistemas web y APIs a medida?",
+    "answer": "Desarrollamos el backend en Java (Spring Boot) o Node.js, con modelado e integración de base de datos, autenticación y panel administrativo o documentación de API."
+  },
+  {
+    "id": "requisitos-cotizacion-formal",
+    "keywords": ["cotizacion formal", "requisitos cotizacion", "como cotizar", "que debo enviar"],
+    "question": "¿Qué debo enviar para recibir una cotización formal?",
+    "answer": "Compártenos tu nombre, WhatsApp o correo, tipo de proyecto y presupuesto aproximado en COP. Para acelerar la propuesta, también puedes añadir el objetivo, funcionalidades clave y referencias o fecha ideal de lanzamiento."
+  }
+]

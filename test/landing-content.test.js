@@ -132,6 +132,9 @@ test("landing keeps chat widget selectors and data-open-chat hooks intact", () =
     'id="lead-notice"',
     'id="chat-form"',
     'id="chat-input"',
+    'id="chat-images"',
+    'id="chat-attachments"',
+    'id="chat-attach"',
     'id="chat-send"',
     'class="chat-launcher"',
     'class="chat-launcher-icon"',
@@ -159,6 +162,10 @@ test("landing keeps chat widget selectors and data-open-chat hooks intact", () =
   for (const selector of selectors) {
     assert.ok(html.includes(selector), `chat markup should retain ${selector}`);
   }
+  assert.match(
+    html,
+    /id="chat-images"[\s\S]*?accept="image\/png,image\/jpeg,image\/webp"[\s\S]*?multiple/,
+  );
   assert.equal((html.match(/data-open-chat/g) ?? []).length, 7);
 });
 

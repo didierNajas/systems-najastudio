@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
+  extractProjectBrief,
   extractLeadData,
   findBestFaq,
   normalizeText,
@@ -85,5 +86,23 @@ test("extractLeadData safely hides malformed and incomplete LEAD_DATA", () => {
       leadPayload: null,
       errors: ["LEAD_DATA invalido segun esquema"],
     },
+  );
+});
+
+test("extractProjectBrief hides and parses valid PROJECT_BRIEF lines", () => {
+  const result = extractProjectBrief(
+    'Antes.\nPROJECT_BRIEF: {"visual":"Dashboard limpio","stack":"Node.js"}\nDespues.',
+  );
+
+  assert.deepEqual(result, {
+    cleanReply: "Antes.\nDespues.",
+    brief: { visual: "Dashboard limpio", stack: "Node.js" },
+  });
+});
+
+test("extractProjectBrief hides malformed PROJECT_BRIEF lines", () => {
+  assert.deepEqual(
+    extractProjectBrief("Antes.\nPROJECT_BRIEF: {no es JSON}\nDespues."),
+    { cleanReply: "Antes.\nDespues.", brief: null },
   );
 });

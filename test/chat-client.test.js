@@ -37,6 +37,7 @@ class FakeElement {
     this.value = "";
     this.textContent = "";
     this.scrollHeight = 0;
+    this.files = [];
   }
 
   addEventListener(type, listener) {
@@ -47,8 +48,8 @@ class FakeElement {
     return this.listeners.get(type)?.(event);
   }
 
-  append(element) {
-    this.children.push(element);
+  append(...elements) {
+    this.children.push(...elements);
   }
 
   replaceChildren(...elements) {
@@ -60,6 +61,10 @@ class FakeElement {
   }
 
   focus() {}
+
+  click() {
+    this.clicked = true;
+  }
 }
 
 function createChatDom() {
@@ -89,6 +94,9 @@ function createChatDom() {
     "lead-notice",
     "chat-form",
     "chat-input",
+    "chat-images",
+    "chat-attachments",
+    "chat-attach",
     "chat-send",
   ]) {
     elements[id] = new FakeElement(documentRef);
@@ -105,6 +113,50 @@ function createWindowRef({ search = "", sessionStorage = createStorage() } = {})
     location: { search },
     crypto: { randomUUID: () => `uuid-${Math.random()}` },
     storage,
+  };
+}
+
+function createImageProcessingMocks() {
+  const dimensions = {};
+  const canvas = {
+    width: 0,
+    height: 0,
+    getContext() {
+      return { drawImage() {} };
+    },
+    toDataURL(mimeType, quality) {
+      dimensions.encoded = { mimeType, quality };
+      return `data:${mimeType};base64,aGVsbG8=`;
+    },
+  };
+  class FakeFileReader {
+    readAsDataURL(file) {
+      this.result = `data:${file.type};base64,aGVsbG8=`;
+      this.onload();
+    }
+  }
+  class FakeImage {
+    naturalWidth = 2000;
+    naturalHeight = 1000;
+
+    set src(value) {
+      this.source = value;
+      this.onload();
+    }
+  }
+  return {
+    dimensions,
+    windowRef: {
+      FileReader: FakeFileReader,
+      Image: FakeImage,
+    },
+    documentRef: {
+      createElement(tagName) {
+        assert.equal(tagName, "canvas");
+        return canvas;
+      },
+    },
+    canvas,
   };
 }
 
@@ -151,6 +203,84 @@ test("chat request errors have clear Spanish messages", async () => {
   assert.match(getChatErrorMessage(400), /No pudimos enviar/);
   assert.match(getChatErrorMessage(429), /muchas solicitudes/i);
   assert.match(getChatErrorMessage("network"), /conectar con el servidor/i);
+});
+
+test("reference images resize to the longest-side and quality limits", async () => {
+  const { resizeImageFile } = await loadClient();
+  const { dimensions, windowRef, documentRef, canvas } =
+    createImageProcessingMocks();
+
+  const result = await resizeImageFile(
+    { type: "image/png" },
+    { documentRef, windowRef },
+  );
+
+  assert.equal(canvas.width, 1280);
+  assert.equal(canvas.height, 640);
+  assert.deepEqual(dimensions.encoded, {
+    mimeType: "image/png",
+    quality: 0.82,
+  });
+  assert.deepEqual(result, {
+    mimeType: "image/png",
+    dataUrl: "data:image/png;base64,aGVsbG8=",
+  });
+});
+
+test("chat limits previews, removes selected images, and sends resized images", async () => {
+  const { initializeChat } = await loadClient();
+  const { documentRef, elements } = createChatDom();
+  const imageMocks = createImageProcessingMocks();
+  const windowRef = createWindowRef();
+  Object.assign(windowRef, imageMocks.windowRef);
+  documentRef.createElement = (tagName) =>
+    tagName === "canvas"
+      ? imageMocks.canvas
+      : new FakeElement(documentRef);
+  let capturedBody;
+  let shouldFailRequest = true;
+  const fetchImpl = async (_url, options) => {
+    capturedBody = JSON.parse(options.body);
+    if (shouldFailRequest) {
+      return { ok: false, status: 500 };
+    }
+    return { ok: true, json: async () => ({ reply: "Recibido" }) };
+  };
+
+  initializeChat({ documentRef, windowRef, fetchImpl });
+  elements["chat-attach"].trigger("click");
+  assert.equal(elements["chat-images"].clicked, true);
+
+  elements["chat-images"].files = [
+    { type: "image/png" },
+    { type: "image/jpeg" },
+    { type: "image/webp" },
+  ];
+  elements["chat-images"].trigger("change");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(elements["chat-attachments"].children.length, 2);
+  assert.match(elements["chat-status"].textContent, /hasta 2 imágenes/);
+
+  elements["chat-attachments"].children[0].children[1].trigger("click");
+  assert.equal(elements["chat-attachments"].children.length, 1);
+  elements["chat-input"].value = "Analiza el diseño";
+  elements["chat-form"].trigger("submit", { preventDefault() {} });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  assert.equal(elements["chat-attachments"].children.length, 1);
+  shouldFailRequest = false;
+  elements["chat-input"].value = "Analiza el diseño";
+  elements["chat-form"].trigger("submit", { preventDefault() {} });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  assert.equal(capturedBody.message, "Analiza el diseño");
+  assert.equal(capturedBody.images.length, 1);
+  assert.deepEqual(capturedBody.images[0], {
+    mimeType: "image/jpeg",
+    dataUrl: "data:image/jpeg;base64,aGVsbG8=",
+  });
+  assert.equal(elements["chat-attachments"].children.length, 0);
+  assert.equal(elements["chat-attachments"].hidden, true);
 });
 
 test("chat sends the API contract, renders safely, and shows a saved lead only for true", async () => {

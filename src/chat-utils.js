@@ -83,3 +83,27 @@ export function extractLeadData(rawReply) {
     errors,
   };
 }
+
+export function extractProjectBrief(rawText) {
+  const lines = rawText.split(/\r?\n/);
+  let brief = null;
+  const visibleLines = [];
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (trimmed.startsWith("PROJECT_BRIEF:")) {
+      try {
+        brief = JSON.parse(trimmed.slice("PROJECT_BRIEF:".length).trim());
+      } catch {
+        // Keep the last successfully parsed brief.
+      }
+      continue;
+    }
+    visibleLines.push(line);
+  }
+
+  return {
+    cleanReply: visibleLines.join("\n").trim(),
+    brief,
+  };
+}

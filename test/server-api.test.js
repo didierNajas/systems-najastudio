@@ -224,15 +224,80 @@ test("lead-created webhook authenticates requests and notifies Discord", async (
 
 test("chat validates and saves optional attribution with valid leads", async (t) => {
   const leadUpserts = [];
+  const chatInserts = [];
+  const aiRequests = [];
+  const leadUpdates = [];
   const supabaseServer = createHttpServer(async (request, response) => {
     const body = await readJson(request);
     if (request.url.startsWith("/rest/v1/chat_messages")) {
       if (request.method === "GET") {
-        respondJson(response, 200, []);
+        const requestUrl = new URL(request.url, "http://localhost");
+        const sessionId = requestUrl.searchParams
+          .get("session_id")
+          ?.replace(/^eq\./, "");
+        const role = requestUrl.searchParams.get("role")?.replace(/^eq\./, "");
+        let rows = chatInserts.filter(
+          (entry) =>
+            entry.session_id === sessionId &&
+            (!role || entry.role === role),
+        );
+        if (requestUrl.searchParams.has("content")) {
+          const contentFilter = requestUrl.searchParams.get("content");
+          rows = rows.filter((entry) =>
+            contentFilter?.includes("PROJECT_BRIEF")
+              ? entry.content.includes("PROJECT_BRIEF:")
+              : entry.content.includes("[imagen adjunta:"),
+          );
+          if (requestUrl.searchParams.get("limit") === "1") {
+            respondJson(response, 200, rows.at(-1) ?? []);
+          } else {
+            respondJson(
+              response,
+              200,
+              rows.map(({ content }) => ({ content })),
+            );
+          }
+        } else {
+          respondJson(
+            response,
+            200,
+            rows.slice(-8).reverse().map(({ role: rowRole, content }) => ({
+              role: rowRole,
+              content,
+            })),
+          );
+        }
       } else {
+        chatInserts.push(body);
         response.writeHead(201);
         response.end();
       }
+      return;
+    }
+
+    if (
+      request.method === "GET" &&
+      request.url.startsWith("/rest/v1/leads")
+    ) {
+      const requestUrl = new URL(request.url, "http://localhost");
+      respondJson(
+        response,
+        200,
+        requestUrl.searchParams.get("session_id") ===
+          "eq.web-existing-lead"
+          ? { id: "existing-lead-id", attachments_count: 0 }
+          : [],
+      );
+      return;
+    }
+
+    if (
+      request.method === "PATCH" &&
+      request.url.startsWith("/rest/v1/leads")
+    ) {
+      leadUpdates.push(body);
+      response.writeHead(204);
+      response.end();
       return;
     }
 
@@ -249,13 +314,28 @@ test("chat validates and saves optional attribution with valid leads", async (t)
     respondJson(response, 404, { message: "Not found" });
   });
   const supabasePort = await listen(supabaseServer);
-  const aiServer = createHttpServer((_request, response) => {
+  const aiServer = createHttpServer(async (request, response) => {
+    const body = await readJson(request);
+    aiRequests.push(body);
+    const lastContent = body.messages.at(-1).content;
+    const text = Array.isArray(lastContent)
+      ? lastContent.find((block) => block.type === "text")?.text
+      : lastContent;
+    let content =
+      'Propuesta lista.\nLEAD_DATA: {"nombre":"Ana","contacto":"ana@example.com","proyecto":"Landing","presupuesto_cop":"1000000"}';
+    if (text?.includes("brief sin lead vacio")) {
+      content = 'PROJECT_BRIEF: {"visual":"Dashboard"}';
+    } else if (text?.includes("brief sin lead")) {
+      content = 'Analisis.\nPROJECT_BRIEF: {"visual":"Dashboard"}';
+    } else if (Array.isArray(lastContent)) {
+      content =
+        'Analisis visual.\nPROJECT_BRIEF: {"visual":"Dashboard limpio"}\nLEAD_DATA: {"nombre":"Ana","contacto":"ana@example.com","proyecto":"Landing","presupuesto_cop":"1000000"}';
+    }
     respondJson(response, 200, {
       choices: [
         {
           message: {
-            content:
-              'Propuesta lista.\nLEAD_DATA: {"nombre":"Ana","contacto":"ana@example.com","proyecto":"Landing","presupuesto_cop":"1000000"}',
+            content,
           },
         },
       ],
@@ -270,6 +350,7 @@ test("chat validates and saves optional attribution with valid leads", async (t)
       LOCAL_AI_URL: `http://127.0.0.1:${aiPort}/v1/chat/completions`,
       LOCAL_AI_API_KEY: "test-key",
       LOCAL_AI_MODEL: "test-model",
+      VISION_AI_MODEL: "test-vision-model",
       SUPABASE_URL: `http://127.0.0.1:${supabasePort}`,
       SUPABASE_SERVICE_ROLE_KEY: "test-service-key",
       PORT: String(apiPort),
@@ -318,6 +399,48 @@ test("chat validates and saves optional attribution with valid leads", async (t)
   });
   assert.equal(invalidResponse.status, 400);
   assert.equal(leadUpserts.length, 0);
+
+  const imageLimitData = Buffer.alloc(1.5 * 1024 * 1024 + 1).toString("base64");
+  for (const invalidImage of [
+    { mimeType: "image/png", dataUrl: "https://example.com/image.png" },
+    { mimeType: "image/png", dataUrl: "data:image/jpeg;base64,aGVsbG8=" },
+    { mimeType: "image/png", dataUrl: "data:image/png;base64,abc" },
+    {
+      mimeType: "image/png",
+      dataUrl: `data:image/png;base64,${imageLimitData}`,
+    },
+  ]) {
+    const invalidImageResponse = await fetch(
+      `http://127.0.0.1:${apiPort}/api/chat`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sessionId: "web-invalid-image",
+          message: "Analiza esta referencia",
+          images: [invalidImage],
+        }),
+      },
+    );
+    assert.equal(invalidImageResponse.status, 400);
+  }
+  const tooManyImagesResponse = await fetch(
+    `http://127.0.0.1:${apiPort}/api/chat`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        sessionId: "web-too-many-images",
+        message: "Analiza estas referencias",
+        images: Array.from({ length: 3 }, () => ({
+          mimeType: "image/png",
+          dataUrl: "data:image/png;base64,aGVsbG8=",
+        })),
+      }),
+    },
+  );
+  assert.equal(tooManyImagesResponse.status, 400);
+  assert.equal(aiRequests.length, 0);
 
   const attribution = {
     utm_source: "instagram",
@@ -369,6 +492,116 @@ test("chat validates and saves optional attribution with valid leads", async (t)
   assert.equal("utm_source" in leadUpserts[2], false);
   assert.equal("utm_medium" in leadUpserts[2], false);
   assert.equal("utm_campaign" in leadUpserts[2], false);
+
+  const imageDataUrl = "data:image/png;base64,aGVsbG8=";
+  const imageResponse = await fetch(`http://127.0.0.1:${apiPort}/api/chat`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      sessionId: "web-image-session",
+      message: "Analiza esta referencia",
+      images: [{ mimeType: "image/png", dataUrl: imageDataUrl }],
+    }),
+  });
+  assert.equal(imageResponse.status, 200);
+  const imageResult = await imageResponse.json();
+  assert.equal(imageResult.reply, "Analisis visual.");
+  assert.equal(imageResult.reply.includes("PROJECT_BRIEF:"), false);
+  assert.equal(leadUpserts.length, 4);
+  assert.deepEqual(leadUpserts[3].project_brief, {
+    visual: "Dashboard limpio",
+  });
+  assert.equal(leadUpserts[3].attachments_count, 1);
+  const visionRequest = aiRequests.at(-1);
+  assert.equal(visionRequest.model, "test-vision-model");
+  assert.deepEqual(visionRequest.messages.at(-1).content, [
+    { type: "text", text: "Analiza esta referencia" },
+    { type: "image_url", image_url: { url: imageDataUrl } },
+  ]);
+  const storedImageMessage = chatInserts.find(
+    (entry) =>
+      entry.role === "user" &&
+      entry.session_id === "web-image-session",
+  );
+  assert.equal(storedImageMessage.content, "Analiza esta referencia\n[imagen adjunta: 1]");
+  assert.equal(storedImageMessage.content.includes("base64"), false);
+
+  const briefOnlyResponse = await fetch(
+    `http://127.0.0.1:${apiPort}/api/chat`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        sessionId: "web-brief-session",
+        message: "brief sin lead",
+        images: [{ mimeType: "image/png", dataUrl: imageDataUrl }],
+      }),
+    },
+  );
+  assert.equal(briefOnlyResponse.status, 200);
+  assert.equal((await briefOnlyResponse.json()).reply, "Analisis.");
+  assert.equal(leadUpserts.length, 4);
+
+  const deferredLeadResponse = await fetch(
+    `http://127.0.0.1:${apiPort}/api/chat`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        sessionId: "web-brief-session",
+        message: "lead posterior",
+      }),
+    },
+  );
+  assert.equal(deferredLeadResponse.status, 200);
+  assert.equal(leadUpserts.length, 5);
+  assert.deepEqual(leadUpserts[4].project_brief, {
+    visual: "Dashboard",
+  });
+  assert.equal(leadUpserts[4].attachments_count, 1);
+  assert.equal(
+    aiRequests.at(-1).messages.some(
+      (entry) =>
+        entry.role === "assistant" &&
+        typeof entry.content === "string" &&
+        entry.content.includes("PROJECT_BRIEF:"),
+    ),
+    false,
+  );
+
+  const hiddenOnlyBriefResponse = await fetch(
+    `http://127.0.0.1:${apiPort}/api/chat`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        sessionId: "web-hidden-brief",
+        message: "brief sin lead vacio",
+      }),
+    },
+  );
+  const hiddenOnlyBriefResult = await hiddenOnlyBriefResponse.json();
+  assert.equal(hiddenOnlyBriefResponse.status, 200);
+  assert.doesNotMatch(hiddenOnlyBriefResult.reply, /PROJECT_BRIEF/);
+  assert.doesNotMatch(hiddenOnlyBriefResult.reply, /ya registramos tus datos/i);
+
+  const existingLeadBriefResponse = await fetch(
+    `http://127.0.0.1:${apiPort}/api/chat`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        sessionId: "web-existing-lead",
+        message: "brief sin lead",
+        images: [{ mimeType: "image/png", dataUrl: imageDataUrl }],
+      }),
+    },
+  );
+  assert.equal(existingLeadBriefResponse.status, 200);
+  assert.equal(leadUpserts.length, 5);
+  assert.deepEqual(leadUpdates, [
+    { project_brief: { visual: "Dashboard" }, attachments_count: 1 },
+  ]);
 });
 
 test("serverless import stays healthy and reports incomplete configuration", async (t) => {

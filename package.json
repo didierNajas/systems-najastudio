@@ -6,7 +6,8 @@
   "scripts": {
     "test": "node --test",
     "start": "node --env-file=.env src/server.js",
-    "campaign:build": "node --env-file=.env src/build-campaign.js"
+    "campaign:build": "node --env-file=.env src/build-campaign.js",
+    "spec:export": "node src/export-copilot-spec.js"
   },
   "keywords": [],
   "author": "",

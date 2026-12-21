@@ -352,19 +352,39 @@
         Tu solicitud quedó registrada. Nos pondremos en contacto contigo pronto.
       </p>
       <form class="chat-form" id="chat-form">
-        <label class="visually-hidden" for="chat-input">Escribe tu mensaje</label>
-        <input
-          id="chat-input"
-          name="message"
-          type="text"
-          maxlength="1000"
-          autocomplete="off"
-          placeholder="Escribe tu mensaje..."
-          required
-        />
-        <button class="chat-send" id="chat-send" type="submit" aria-label="Enviar mensaje">
-          <span aria-hidden="true">↑</span>
-        </button>
+        <div class="chat-attachments" id="chat-attachments" aria-live="polite" hidden></div>
+        <div class="chat-compose-row">
+          <input
+            id="chat-images"
+            class="chat-image-picker"
+            type="file"
+            accept="image/png,image/jpeg,image/webp"
+            multiple
+            hidden
+          />
+          <button
+            class="chat-attach"
+            id="chat-attach"
+            type="button"
+            aria-label="Adjuntar hasta dos imágenes"
+            aria-controls="chat-attachments"
+            title="Adjuntar imágenes"
+          >
+            <span aria-hidden="true">+</span>
+          </button>
+          <label class="visually-hidden" for="chat-input">Escribe tu mensaje</label>
+          <input
+            id="chat-input"
+            name="message"
+            type="text"
+            maxlength="1000"
+            autocomplete="off"
+            placeholder="Escribe tu mensaje..."
+          />
+          <button class="chat-send" id="chat-send" type="submit" aria-label="Enviar mensaje">
+            <span aria-hidden="true">↑</span>
+          </button>
+        </div>
       </form>
       <p class="chat-footnote">Atención en español <span aria-hidden="true">·</span> Bogotá y remoto</p>
     </section>

@@ -17,7 +17,10 @@ create table if not exists public.leads (
 alter table public.leads
   add column if not exists utm_source text,
   add column if not exists utm_medium text,
-  add column if not exists utm_campaign text;
+  add column if not exists utm_campaign text,
+  add column if not exists project_brief jsonb,
+  add column if not exists spec_markdown text,
+  add column if not exists attachments_count integer not null default 0;
 
 -- Evita duplicar el mismo contacto dentro de la misma conversación
 create unique index if not exists uq_leads_session_contacto

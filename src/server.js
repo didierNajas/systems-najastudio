@@ -7,7 +7,11 @@ import cors from "cors";
 import { rateLimit } from "express-rate-limit";
 import { z } from "zod";
 import { createClient } from "@supabase/supabase-js";
-import { extractLeadData, findBestFaq } from "./chat-utils.js";
+import {
+  extractLeadData,
+  extractProjectBrief,
+  findBestFaq,
+} from "./chat-utils.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, "..");
@@ -47,7 +51,11 @@ const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || "")
 const LOCAL_AI_URL = process.env.LOCAL_AI_URL?.trim() || "";
 const LOCAL_AI_API_KEY = process.env.LOCAL_AI_API_KEY?.trim() || "";
 const LOCAL_AI_MODEL = process.env.LOCAL_AI_MODEL?.trim() || "";
+const VISION_AI_MODEL =
+  process.env.VISION_AI_MODEL?.trim() || LOCAL_AI_MODEL;
 const LOCAL_AI_TIMEOUT_MS = Number(process.env.LOCAL_AI_TIMEOUT_MS || 30000);
+const MAX_IMAGE_BYTES = 1.5 * 1024 * 1024;
+const MAX_IMAGE_COUNT = 2;
 
 const missingConfigFiles = [];
 let systemPrompt = "";
@@ -102,9 +110,45 @@ function getSupabaseClient() {
   return supabaseClient;
 }
 
+const chatImageSchema = z
+  .object({
+    mimeType: z.enum(["image/png", "image/jpeg", "image/webp"]),
+    dataUrl: z.string().min(1),
+  })
+  .superRefine(({ mimeType, dataUrl }, context) => {
+    const match =
+      /^data:(image\/(?:png|jpeg|webp));base64,((?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?)$/.exec(
+        dataUrl,
+      );
+    if (!match || !match[2] || match[1] !== mimeType) {
+      context.addIssue({
+        code: "custom",
+        path: ["dataUrl"],
+        message: "Formato de imagen invalido",
+      });
+      return;
+    }
+
+    const base64 = match[2];
+    const padding = base64.endsWith("==")
+      ? 2
+      : base64.endsWith("=")
+        ? 1
+        : 0;
+    const decodedSize = (base64.length * 3) / 4 - padding;
+    if (decodedSize > MAX_IMAGE_BYTES) {
+      context.addIssue({
+        code: "custom",
+        path: ["dataUrl"],
+        message: "La imagen supera el tamano maximo",
+      });
+    }
+  });
+
 const chatRequestSchema = z.object({
   sessionId: z.string().trim().min(4).max(100),
   message: z.string().trim().min(1).max(1000),
+  images: z.array(chatImageSchema).max(MAX_IMAGE_COUNT).optional(),
   attribution: z
     .object({
       utm_source: z.string().trim().min(1).max(100).optional(),
@@ -147,6 +191,49 @@ async function saveMessage(
   }
 }
 
+async function getPendingProjectBrief(supabase, sessionId) {
+  const { data, error } = await supabase
+    .from("chat_messages")
+    .select("content")
+    .eq("session_id", sessionId)
+    .eq("role", "assistant")
+    .like("content", "%PROJECT_BRIEF:%")
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  if (error) {
+    console.error(
+      "Error buscando brief pendiente:",
+      error.code || "db_error",
+    );
+    return null;
+  }
+  return data ? extractProjectBrief(data.content).brief : null;
+}
+
+async function getSessionAttachmentCount(supabase, sessionId) {
+  const { data, error } = await supabase
+    .from("chat_messages")
+    .select("content")
+    .eq("session_id", sessionId)
+    .eq("role", "user")
+    .like("content", "%[imagen adjunta:%");
+
+  if (error) {
+    console.error(
+      "Error contando adjuntos del chat:",
+      error.code || "db_error",
+    );
+    return null;
+  }
+
+  return (data || []).reduce((total, row) => {
+    const match = row.content.match(/\n\[imagen adjunta: ([12])\]$/);
+    return total + (match ? Number(match[1]) : 0);
+  }, 0);
+}
+
 const app = express();
 app.set("trust proxy", 1);
 
@@ -180,7 +267,7 @@ app.use((req, res, next) => {
   return corsMiddleware(req, res, next);
 });
 
-app.use(express.json({ limit: "32kb" }));
+app.use(express.json({ limit: "5mb" }));
 const modulePublicPath = path.join(rootDir, "public");
 const publicPath = fs.existsSync(modulePublicPath)
   ? modulePublicPath
@@ -304,10 +391,17 @@ app.post("/api/chat", chatLimiter, async (req, res) => {
     });
   }
 
-  const { sessionId, message, attribution } = parsedBody.data;
-  await saveMessage(supabase, { sessionId, role: "user", content: message });
+  const { sessionId, message, images, attribution } = parsedBody.data;
+  const storedUserMessage = images?.length
+    ? `${message}\n[imagen adjunta: ${images.length}]`
+    : message;
+  await saveMessage(supabase, {
+    sessionId,
+    role: "user",
+    content: storedUserMessage,
+  });
 
-  const faqMatch = findBestFaq(message, faqItems);
+  const faqMatch = images?.length ? null : findBestFaq(message, faqItems);
   if (faqMatch) {
     const latencyMs = Date.now() - startedAt;
     await saveMessage(supabase, {
@@ -335,14 +429,38 @@ app.post("/api/chat", chatLimiter, async (req, res) => {
     console.error("Error leyendo historial:", historyError.code || "db_error");
   }
 
-  const history = (historyRows || []).reverse().map((row) => ({
-    role: row.role,
-    content: row.content,
-  }));
+  const history = (historyRows || [])
+    .reverse()
+    .map((row) => ({
+      role: row.role,
+      content:
+        row.role === "assistant"
+          ? extractProjectBrief(row.content).cleanReply
+          : row.content,
+    }))
+    .filter((row) => row.role !== "assistant" || row.content.trim());
+
+  const currentUserMessage = images?.length
+    ? {
+        role: "user",
+        content: [
+          { type: "text", text: message },
+          ...images.map(({ dataUrl }) => ({
+            type: "image_url",
+            image_url: { url: dataUrl },
+          })),
+        ],
+      }
+    : { role: "user", content: message };
+  if (history.length > 0) {
+    history[history.length - 1] = currentUserMessage;
+  } else {
+    history.push(currentUserMessage);
+  }
 
   const messages = [
     { role: "system", content: systemPrompt },
-    ...(history.length > 0 ? history : [{ role: "user", content: message }]),
+    ...history,
   ];
 
   const controller = new AbortController();
@@ -356,7 +474,7 @@ app.post("/api/chat", chatLimiter, async (req, res) => {
         Authorization: `Bearer ${LOCAL_AI_API_KEY}`,
       },
       body: JSON.stringify({
-        model: LOCAL_AI_MODEL,
+        model: images?.length ? VISION_AI_MODEL : LOCAL_AI_MODEL,
         messages,
         stream: false,
       }),
@@ -379,41 +497,108 @@ app.post("/api/chat", chatLimiter, async (req, res) => {
       throw new Error("Respuesta vacia del modelo");
     }
 
-    const { cleanReply, leadPayload, errors: leadErrors } = extractLeadData(rawReply);
+    const {
+      cleanReply: withoutBrief,
+      brief,
+    } = extractProjectBrief(rawReply);
+    const {
+      cleanReply,
+      leadPayload,
+      errors: leadErrors,
+    } = extractLeadData(withoutBrief);
     for (const error of leadErrors) {
       console.error(error);
     }
     let leadSaved = false;
+    let briefPending = false;
+    let projectBrief = brief;
 
     if (leadPayload) {
+      if (projectBrief === null) {
+        projectBrief = await getPendingProjectBrief(supabase, sessionId);
+      }
+      const attachmentsCount = await getSessionAttachmentCount(
+        supabase,
+        sessionId,
+      );
+      const leadData = {
+        session_id: sessionId,
+        nombre: leadPayload.nombre,
+        contacto: leadPayload.contacto,
+        proyecto: leadPayload.proyecto,
+        presupuesto_cop: leadPayload.presupuesto_cop,
+        ...attribution,
+        ...(projectBrief !== null ? { project_brief: projectBrief } : {}),
+        ...(attachmentsCount !== null
+          ? { attachments_count: attachmentsCount }
+          : {}),
+      };
       const { error: leadError } = await supabase.from("leads").upsert(
-        {
-          session_id: sessionId,
-          nombre: leadPayload.nombre,
-          contacto: leadPayload.contacto,
-          proyecto: leadPayload.proyecto,
-          presupuesto_cop: leadPayload.presupuesto_cop,
-          ...attribution,
-        },
+        leadData,
         { onConflict: "session_id,contacto_normalizado" },
       );
 
       if (leadError) {
         console.error("Error guardando lead:", leadError.code || "db_error");
+        briefPending = projectBrief !== null;
       } else {
         leadSaved = true;
+      }
+    } else if (projectBrief !== null) {
+      const { data: existingLead, error: existingLeadError } = await supabase
+        .from("leads")
+        .select("id, attachments_count")
+        .eq("session_id", sessionId)
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      if (existingLeadError) {
+        console.error(
+          "Error buscando lead para guardar brief:",
+          existingLeadError.code || "db_error",
+        );
+        briefPending = true;
+      } else if (existingLead) {
+        const attachmentsCount = await getSessionAttachmentCount(
+          supabase,
+          sessionId,
+        );
+        const update = {
+          project_brief: projectBrief,
+          ...(attachmentsCount !== null
+            ? { attachments_count: attachmentsCount }
+            : {}),
+        };
+        const { error: updateError } = await supabase
+          .from("leads")
+          .update(update)
+          .eq("id", existingLead.id);
+        if (updateError) {
+          console.error(
+            "Error guardando brief:",
+            updateError.code || "db_error",
+          );
+          briefPending = true;
+        }
+      } else {
+        briefPending = true;
       }
     }
 
     const replyText =
       cleanReply ||
-      "Gracias, ya registramos tus datos. Nuestro equipo te contactará pronto con la cotización formal.";
+      (leadPayload
+        ? "Gracias, ya registramos tus datos. Nuestro equipo te contactará pronto con la cotización formal."
+        : "Gracias por compartir la referencia. Cuéntame qué funcionalidad principal quieres incluir.");
     const latencyMs = Date.now() - startedAt;
 
     await saveMessage(supabase, {
       sessionId,
       role: "assistant",
-      content: replyText,
+      content: briefPending
+        ? `${replyText}\nPROJECT_BRIEF: ${JSON.stringify(projectBrief)}`
+        : replyText,
       source: "local_ai",
       latencyMs,
     });
@@ -456,6 +641,15 @@ app.post("/api/chat", chatLimiter, async (req, res) => {
   } finally {
     clearTimeout(timeoutId);
   }
+});
+
+app.use((error, _req, res, next) => {
+  if (error?.type === "entity.too.large") {
+    return res.status(400).json({
+      error: "Solicitud invalida: el tamano de las imagenes supera el limite.",
+    });
+  }
+  return next(error);
 });
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

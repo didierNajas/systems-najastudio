@@ -1,6 +1,14 @@
 const SESSION_STORAGE_KEY = "najas-systems-session-id";
 const UTM_PARAMETERS = ["utm_source", "utm_medium", "utm_campaign"];
 const INITIAL_GREETING = "¿En qué tipo de proyecto te gustaría trabajar?";
+const MAX_PENDING_IMAGES = 2;
+const MAX_IMAGE_DIMENSION = 1280;
+const MAX_IMAGE_BYTES = 1.5 * 1024 * 1024;
+const SUPPORTED_IMAGE_TYPES = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+]);
 
 export function getSessionId(
   storage,
@@ -47,6 +55,61 @@ export function getChatErrorMessage(status) {
   return "No pudimos completar la solicitud. Inténtalo de nuevo.";
 }
 
+export async function resizeImageFile(
+  file,
+  { documentRef, windowRef },
+) {
+  if (!SUPPORTED_IMAGE_TYPES.has(file.type)) {
+    throw new Error("Formato de imagen no permitido.");
+  }
+
+  const sourceDataUrl = await new Promise((resolve, reject) => {
+    const reader = new windowRef.FileReader();
+    reader.onload = () => resolve(String(reader.result ?? ""));
+    reader.onerror = () => reject(new Error("No pudimos leer la imagen."));
+    reader.readAsDataURL(file);
+  });
+  const image = new windowRef.Image();
+  await new Promise((resolve, reject) => {
+    image.onload = resolve;
+    image.onerror = () => reject(new Error("No pudimos procesar la imagen."));
+    image.src = sourceDataUrl;
+  });
+
+  const originalWidth = image.naturalWidth || image.width;
+  const originalHeight = image.naturalHeight || image.height;
+  if (!originalWidth || !originalHeight) {
+    throw new Error("La imagen no tiene dimensiones válidas.");
+  }
+
+  const scale = Math.min(
+    1,
+    MAX_IMAGE_DIMENSION / Math.max(originalWidth, originalHeight),
+  );
+  const canvas = documentRef.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(originalWidth * scale));
+  canvas.height = Math.max(1, Math.round(originalHeight * scale));
+  const context = canvas.getContext("2d");
+  if (!context) {
+    throw new Error("No pudimos preparar la imagen.");
+  }
+  context.drawImage(image, 0, 0, canvas.width, canvas.height);
+
+  const dataUrl = canvas.toDataURL(file.type, 0.82);
+  const base64 = dataUrl.slice(dataUrl.indexOf(",") + 1);
+  const padding = base64.endsWith("==")
+    ? 2
+    : base64.endsWith("=")
+      ? 1
+      : 0;
+  const decodedSize = (base64.length * 3) / 4 - padding;
+  if (decodedSize > MAX_IMAGE_BYTES) {
+    throw new Error("La imagen sigue superando el límite de 1.5 MB.");
+  }
+
+  return { mimeType: file.type, dataUrl };
+}
+
 function getAttribution(windowRef) {
   const searchParams = new URLSearchParams(windowRef.location.search);
   const attribution = {};
@@ -88,6 +151,9 @@ export function initializeChat({
   const leadNotice = documentRef.getElementById("lead-notice");
   const chatForm = documentRef.getElementById("chat-form");
   const chatInput = documentRef.getElementById("chat-input");
+  const chatImages = documentRef.getElementById("chat-images");
+  const chatAttachments = documentRef.getElementById("chat-attachments");
+  const chatAttach = documentRef.getElementById("chat-attach");
   const chatSend = documentRef.getElementById("chat-send");
   const quickQuestions = documentRef.querySelectorAll("[data-quick-question]");
   const openChatButtons = documentRef.querySelectorAll("[data-open-chat]");
@@ -102,6 +168,9 @@ export function initializeChat({
     leadNotice,
     chatForm,
     chatInput,
+    chatImages,
+    chatAttachments,
+    chatAttach,
     chatSend,
   ];
   if (requiredElements.some((element) => !element)) {
@@ -112,6 +181,65 @@ export function initializeChat({
   const cryptoApi = windowRef.crypto;
   let sessionId = getSessionId(storage, cryptoApi);
   const attribution = getAttribution(windowRef);
+  const pendingImages = [];
+
+  function renderAttachments() {
+    chatAttachments.replaceChildren();
+    chatAttachments.hidden = pendingImages.length === 0;
+
+    pendingImages.forEach(({ dataUrl }, index) => {
+      const preview = documentRef.createElement("div");
+      preview.className = "chat-attachment-preview";
+
+      const image = documentRef.createElement("img");
+      image.src = dataUrl;
+      image.alt = `Vista previa de imagen ${index + 1}`;
+
+      const removeButton = documentRef.createElement("button");
+      removeButton.className = "chat-attachment-remove";
+      removeButton.type = "button";
+      removeButton.setAttribute(
+        "aria-label",
+        `Quitar imagen ${index + 1}`,
+      );
+      removeButton.textContent = "×";
+      removeButton.addEventListener("click", () => {
+        pendingImages.splice(index, 1);
+        renderAttachments();
+      });
+
+      preview.append(image, removeButton);
+      chatAttachments.append(preview);
+    });
+  }
+
+  async function handleImageSelection() {
+    const selectedFiles = Array.from(chatImages.files || []);
+    const availableSlots = MAX_PENDING_IMAGES - pendingImages.length;
+    const filesToProcess = selectedFiles.slice(0, availableSlots);
+    let processingFailed = false;
+
+    for (const file of filesToProcess) {
+      try {
+        pendingImages.push(
+          await resizeImageFile(file, { documentRef, windowRef }),
+        );
+      } catch {
+        processingFailed = true;
+      }
+    }
+
+    chatImages.value = "";
+    renderAttachments();
+    if (processingFailed) {
+      chatStatus.textContent =
+        "No pudimos preparar una imagen. Usa PNG, JPEG o WebP de hasta 1.5 MB.";
+    } else if (selectedFiles.length > availableSlots) {
+      chatStatus.textContent = "Puedes adjuntar hasta 2 imágenes.";
+    } else {
+      chatStatus.textContent = "";
+    }
+  }
 
   function setChatOpen(open) {
     chatPanel.hidden = !open;
@@ -122,7 +250,11 @@ export function initializeChat({
   }
 
   async function sendMessage(rawMessage) {
-    const message = rawMessage.trim();
+    const message =
+      rawMessage.trim() ||
+      (pendingImages.length > 0
+        ? "Analiza estas imágenes de referencia."
+        : "");
     if (!message || chatSend.disabled) {
       return;
     }
@@ -131,8 +263,13 @@ export function initializeChat({
     chatInput.value = "";
     leadNotice.hidden = true;
     chatSend.disabled = true;
+    chatAttach.disabled = true;
     newConversation.disabled = true;
     chatStatus.textContent = "Enviando...";
+    const images = pendingImages.map(({ mimeType, dataUrl }) => ({
+      mimeType,
+      dataUrl,
+    }));
 
     try {
       const response = await fetchImpl("/api/chat", {
@@ -143,6 +280,7 @@ export function initializeChat({
         body: JSON.stringify({
           sessionId,
           message,
+          ...(images.length > 0 ? { images } : {}),
           ...(attribution ? { attribution } : {}),
         }),
       });
@@ -168,6 +306,8 @@ export function initializeChat({
       if (result.leadSaved === true) {
         leadNotice.hidden = false;
       }
+      pendingImages.length = 0;
+      renderAttachments();
       chatStatus.textContent = "";
     } catch (error) {
       if (error instanceof ChatRequestError) {
@@ -179,6 +319,7 @@ export function initializeChat({
       }
     } finally {
       chatSend.disabled = false;
+      chatAttach.disabled = false;
       newConversation.disabled = false;
       if (chatStatus.textContent === "Enviando...") {
         chatStatus.textContent = "";
@@ -200,6 +341,9 @@ export function initializeChat({
     chatMessages.replaceChildren();
     appendChatMessage(chatMessages, INITIAL_GREETING, "assistant");
     chatInput.value = "";
+    pendingImages.length = 0;
+    chatImages.value = "";
+    renderAttachments();
     chatStatus.textContent = "Nueva conversación iniciada.";
     leadNotice.hidden = true;
     chatInput.focus();
@@ -210,6 +354,11 @@ export function initializeChat({
       void sendMessage(button.dataset.quickQuestion || button.textContent);
     });
   }
+
+  chatAttach.addEventListener("click", () => chatImages.click());
+  chatImages.addEventListener("change", () => {
+    void handleImageSelection();
+  });
 
   chatForm.addEventListener("submit", (event) => {
     event.preventDefault();

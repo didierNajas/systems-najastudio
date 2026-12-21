@@ -244,6 +244,7 @@ test("serverless import stays healthy and reports incomplete configuration", asy
         LOCAL_AI_MODEL: "",
         SUPABASE_URL: "",
         SUPABASE_SERVICE_ROLE_KEY: "",
+        ALLOWED_ORIGINS: "  https://allowed.example///  ",
       },
       stdio: ["ignore", "pipe", "pipe"],
     },
@@ -285,6 +286,50 @@ test("serverless import stays healthy and reports incomplete configuration", asy
   const healthResponse = await fetch(`http://127.0.0.1:${port}/api/health`);
   assert.equal(healthResponse.status, 200);
   assert.deepEqual(await healthResponse.json(), { status: "ok" });
+
+  const allowedOriginResponse = await fetch(
+    `http://127.0.0.1:${port}/api/health`,
+    { headers: { Origin: "https://allowed.example" } },
+  );
+  assert.equal(allowedOriginResponse.status, 200);
+  assert.equal(
+    allowedOriginResponse.headers.get("access-control-allow-origin"),
+    "https://allowed.example",
+  );
+
+  const sameOriginResponse = await fetch(
+    `http://127.0.0.1:${port}/api/health`,
+    { headers: { Origin: `http://127.0.0.1:${port}` } },
+  );
+  assert.equal(sameOriginResponse.status, 200);
+  assert.equal(
+    sameOriginResponse.headers.get("access-control-allow-origin"),
+    `http://127.0.0.1:${port}`,
+  );
+
+  const forwardedHostResponse = await fetch(
+    `http://127.0.0.1:${port}/api/health`,
+    {
+      headers: {
+        Origin: "https://vercel.example",
+        "x-forwarded-host": "vercel.example",
+      },
+    },
+  );
+  assert.equal(forwardedHostResponse.status, 200);
+  assert.equal(
+    forwardedHostResponse.headers.get("access-control-allow-origin"),
+    "https://vercel.example",
+  );
+
+  const rejectedOriginResponse = await fetch(
+    `http://127.0.0.1:${port}/api/health`,
+    { headers: { Origin: "https://external.example" } },
+  );
+  assert.equal(rejectedOriginResponse.status, 403);
+  assert.deepEqual(await rejectedOriginResponse.json(), {
+    error: "Origen no permitido",
+  });
 
   const rootResponse = await fetch(`http://127.0.0.1:${port}/`);
   assert.equal(rootResponse.status, 200);

@@ -40,7 +40,7 @@ if (missingEnvironmentVariables.length > 0) {
 const PORT = Number(process.env.PORT || 3000);
 const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || "")
   .split(",")
-  .map((o) => o.trim())
+  .map((o) => o.trim().replace(/\/+$/, ""))
   .filter(Boolean);
 
 const LOCAL_AI_URL = process.env.LOCAL_AI_URL?.trim() || "";
@@ -149,16 +149,35 @@ async function saveMessage(
 const app = express();
 app.set("trust proxy", 1);
 
-app.use(
-  cors({
-    origin(origin, callback) {
-      if (!origin || ALLOWED_ORIGINS.length === 0 || ALLOWED_ORIGINS.includes(origin)) {
-        return callback(null, true);
-      }
-      return callback(new Error("Origen no permitido por CORS"));
-    },
-  }),
-);
+const corsMiddleware = cors({ origin: true });
+app.use((req, res, next) => {
+  const origin = req.headers.origin;
+  if (!origin) {
+    return corsMiddleware(req, res, next);
+  }
+
+  let originHost = "";
+  try {
+    originHost = new URL(origin).host.toLowerCase();
+  } catch {
+    // Invalid Origin values are treated as external origins.
+  }
+
+  const requestHosts = [
+    req.headers["x-forwarded-host"],
+    req.headers.host,
+  ]
+    .filter(Boolean)
+    .map((host) => host.trim().toLowerCase());
+  if (
+    !ALLOWED_ORIGINS.includes(origin) &&
+    !requestHosts.includes(originHost)
+  ) {
+    return res.status(403).json({ error: "Origen no permitido" });
+  }
+
+  return corsMiddleware(req, res, next);
+});
 
 app.use(express.json({ limit: "32kb" }));
 const modulePublicPath = path.join(rootDir, "public");

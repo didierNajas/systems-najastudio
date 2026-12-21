@@ -27,11 +27,14 @@ const requiredEnv = [
   "SUPABASE_SERVICE_ROLE_KEY",
 ];
 
-for (const key of requiredEnv) {
-  if (!process.env[key]?.trim()) {
-    console.error(`Falta la variable de entorno obligatoria: ${key}`);
-    process.exit(1);
-  }
+const missingEnvironmentVariables = requiredEnv.filter(
+  (key) => !process.env[key]?.trim(),
+);
+
+if (missingEnvironmentVariables.length > 0) {
+  console.error(
+    `Variables de entorno obligatorias faltantes: ${missingEnvironmentVariables.join(", ")}`,
+  );
 }
 
 const PORT = Number(process.env.PORT || 3000);
@@ -40,24 +43,46 @@ const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || "")
   .map((o) => o.trim())
   .filter(Boolean);
 
-const LOCAL_AI_URL = process.env.LOCAL_AI_URL.trim();
-const LOCAL_AI_API_KEY = process.env.LOCAL_AI_API_KEY.trim();
-const LOCAL_AI_MODEL = process.env.LOCAL_AI_MODEL.trim();
+const LOCAL_AI_URL = process.env.LOCAL_AI_URL?.trim() || "";
+const LOCAL_AI_API_KEY = process.env.LOCAL_AI_API_KEY?.trim() || "";
+const LOCAL_AI_MODEL = process.env.LOCAL_AI_MODEL?.trim() || "";
 const LOCAL_AI_TIMEOUT_MS = Number(process.env.LOCAL_AI_TIMEOUT_MS || 30000);
 
-const systemPrompt = readConfigFile("system-prompt.md").trim();
-const faqItems = JSON.parse(readConfigFile("faq.json"));
+const missingConfigFiles = [];
+let systemPrompt = "";
+let faqItems = [];
 
-const supabase = createClient(
-  process.env.SUPABASE_URL.trim(),
-  process.env.SUPABASE_SERVICE_ROLE_KEY.trim(),
-  {
-    auth: {
-      persistSession: false,
-      autoRefreshToken: false,
-    },
-  },
-);
+try {
+  systemPrompt = readConfigFile("system-prompt.md").trim();
+} catch {
+  missingConfigFiles.push("system-prompt.md");
+}
+
+try {
+  faqItems = JSON.parse(readConfigFile("faq.json"));
+} catch {
+  missingConfigFiles.push("faq.json");
+}
+
+if (missingConfigFiles.length > 0) {
+  console.error(
+    `Archivos de configuración faltantes o inválidos: ${missingConfigFiles.join(", ")}`,
+  );
+}
+
+const configurationIncomplete =
+  missingEnvironmentVariables.length > 0 || missingConfigFiles.length > 0;
+const supabaseUrl = process.env.SUPABASE_URL?.trim();
+const supabaseServiceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+const supabase =
+  supabaseUrl && supabaseServiceRoleKey
+    ? createClient(supabaseUrl, supabaseServiceRoleKey, {
+        auth: {
+          persistSession: false,
+          autoRefreshToken: false,
+        },
+      })
+    : null;
 
 const chatRequestSchema = z.object({
   sessionId: z.string().trim().min(4).max(100),
@@ -130,6 +155,12 @@ app.get("/api/health", (_req, res) => {
 });
 
 app.post("/api/chat", chatLimiter, async (req, res) => {
+  if (configurationIncomplete) {
+    return res.status(503).json({
+      error: "Configuracion incompleta del servidor",
+    });
+  }
+
   const startedAt = Date.now();
   const parsedBody = chatRequestSchema.safeParse(req.body);
 

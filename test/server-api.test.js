@@ -2,6 +2,14 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createServer as createHttpServer } from "node:http";
 import { createServer as createNetServer } from "node:net";
+import {
+  copyFileSync,
+  mkdtempSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+} from "node:fs";
+import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -187,4 +195,108 @@ test("chat validates and saves optional attribution with valid leads", async (t)
   assert.equal("utm_source" in leadUpserts[2], false);
   assert.equal("utm_medium" in leadUpserts[2], false);
   assert.equal("utm_campaign" in leadUpserts[2], false);
+});
+
+test("serverless import stays healthy and reports incomplete configuration", async (t) => {
+  const tempRoot = mkdtempSync(path.join(rootDir, ".serverless-test-"));
+  const tempSrc = path.join(tempRoot, "src");
+  mkdirSync(tempSrc);
+  copyFileSync(path.join(rootDir, "src", "server.js"), path.join(tempSrc, "server.js"));
+  copyFileSync(
+    path.join(rootDir, "src", "chat-utils.js"),
+    path.join(tempSrc, "chat-utils.js"),
+  );
+
+  const serverProcess = spawn(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `
+        import { app } from "./src/server.js";
+        const server = app.listen(0, "127.0.0.1", () => {
+          console.log(server.address().port);
+        });
+      `,
+    ],
+    {
+      cwd: tempRoot,
+      env: {
+        ...process.env,
+        VERCEL: "1",
+        LOCAL_AI_URL: "",
+        LOCAL_AI_API_KEY: "",
+        LOCAL_AI_MODEL: "",
+        SUPABASE_URL: "",
+        SUPABASE_SERVICE_ROLE_KEY: "",
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+    },
+  );
+  let serverOutput = "";
+  let port;
+  serverProcess.stdout.setEncoding("utf8");
+  serverProcess.stderr.setEncoding("utf8");
+  serverProcess.stdout.on("data", (chunk) => {
+    serverOutput += chunk;
+  });
+  serverProcess.stderr.on("data", (chunk) => {
+    serverOutput += chunk;
+  });
+
+  t.after(async () => {
+    if (serverProcess.exitCode === null) {
+      await new Promise((resolve) => {
+        serverProcess.once("exit", resolve);
+        serverProcess.kill();
+      });
+    }
+    rmSync(tempRoot, { recursive: true, force: true });
+  });
+
+  port = await new Promise((resolve, reject) => {
+    serverProcess.stdout.on("data", (chunk) => {
+      const match = chunk.match(/\b(\d+)\r?\n/);
+      if (match) {
+        resolve(Number(match[1]));
+      }
+    });
+    serverProcess.once("error", reject);
+    serverProcess.once("exit", (code) => {
+      reject(new Error(`Imported server exited with ${code}: ${serverOutput}`));
+    });
+  });
+
+  const healthResponse = await fetch(`http://127.0.0.1:${port}/api/health`);
+  assert.equal(healthResponse.status, 200);
+  assert.deepEqual(await healthResponse.json(), { status: "ok" });
+
+  const chatResponse = await fetch(`http://127.0.0.1:${port}/api/chat`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ sessionId: "web-session", message: "Hola" }),
+  });
+  assert.equal(chatResponse.status, 503);
+  assert.deepEqual(await chatResponse.json(), {
+    error: "Configuracion incompleta del servidor",
+  });
+  for (const name of [
+    "LOCAL_AI_URL",
+    "LOCAL_AI_API_KEY",
+    "LOCAL_AI_MODEL",
+    "SUPABASE_URL",
+    "SUPABASE_SERVICE_ROLE_KEY",
+    "system-prompt.md",
+    "faq.json",
+  ]) {
+    assert.ok(serverOutput.includes(name), `server should report ${name} without its value`);
+  }
+
+  const vercelConfig = JSON.parse(
+    readFileSync(fileURLToPath(new URL("../vercel.json", import.meta.url)), "utf8"),
+  );
+  assert.equal(vercelConfig.functions["api/index.js"].includeFiles, "config/**");
+  assert.deepEqual(vercelConfig.rewrites, [
+    { source: "/api/(.*)", destination: "/api/index.js" },
+  ]);
 });

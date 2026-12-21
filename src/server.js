@@ -1,12 +1,14 @@
 import fs from "node:fs";
 import path from "node:path";
 import { timingSafeEqual } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { fileURLToPath } from "node:url";
 import express from "express";
 import cors from "cors";
 import { rateLimit } from "express-rate-limit";
 import { z } from "zod";
 import { createClient } from "@supabase/supabase-js";
+import { buildCopilotSpecMarkdown } from "./spec-utils.js";
 import {
   extractLeadData,
   extractProjectBrief,
@@ -234,6 +236,40 @@ async function getSessionAttachmentCount(supabase, sessionId) {
   }, 0);
 }
 
+async function getLeadChatMessages(sessionId) {
+  if (typeof sessionId !== "string" || !sessionId) {
+    return [];
+  }
+
+  const supabase = getSupabaseClient();
+  if (!supabase) {
+    return [];
+  }
+
+  try {
+    const { data, error } = await supabase
+      .from("chat_messages")
+      .select("role, content")
+      .eq("session_id", sessionId)
+      .order("created_at", { ascending: true });
+
+    if (error) {
+      console.error(
+        "Error leyendo mensajes para especificacion:",
+        error.code || "db_error",
+      );
+      return [];
+    }
+    return data || [];
+  } catch (error) {
+    console.error(
+      "Error leyendo mensajes para especificacion:",
+      error?.code || "db_error",
+    );
+    return [];
+  }
+}
+
 const app = express();
 app.set("trust proxy", 1);
 
@@ -312,10 +348,7 @@ app.post("/api/webhooks/lead-created", async (req, res) => {
   const oldRecord = req.body?.old_record;
   if (
     req.body?.type === "UPDATE" &&
-    lead?.project_brief !== undefined &&
-    oldRecord?.project_brief !== undefined &&
-    JSON.stringify(lead.project_brief) ===
-      JSON.stringify(oldRecord.project_brief)
+    isDeepStrictEqual(lead?.project_brief, oldRecord?.project_brief)
   ) {
     return res.status(200).json({ ok: true, skipped: true });
   }
@@ -380,7 +413,27 @@ app.post("/api/webhooks/lead-created", async (req, res) => {
   ]
     .join("\n")
     .slice(0, 1900)
-    .replace(/[\uD800-\uDBFF]$/, "");
+    .replace(/[\uD800-\uDBFF]$/, "\uFFFD");
+
+  const messages = await getLeadChatMessages(lead?.session_id);
+  const specMarkdown = buildCopilotSpecMarkdown(lead, messages);
+  const safeSessionId =
+    String(lead?.session_id ?? "unknown")
+      .replace(/[^A-Za-z0-9_-]/g, "_")
+      .slice(0, 100) || "unknown";
+  const formData = new FormData();
+  formData.append(
+    "payload_json",
+    JSON.stringify({
+      content: text,
+      allowed_mentions: { parse: [] },
+    }),
+  );
+  formData.append(
+    "files[0]",
+    new Blob([specMarkdown], { type: "text/markdown; charset=utf-8" }),
+    `spec-${safeSessionId}.md`,
+  );
 
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 8000);
@@ -388,11 +441,7 @@ app.post("/api/webhooks/lead-created", async (req, res) => {
   try {
     const discordResponse = await fetch(discordWebhookUrl, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        content: text,
-        allowed_mentions: { parse: [] },
-      }),
+      body: formData,
       signal: controller.signal,
     });
 

@@ -63,10 +63,37 @@ function getConversation(messages) {
 export function buildCopilotSpecMarkdown(leadRow, messages) {
   const lead = leadRow ?? {};
   const projectName = plainText(lead.proyecto);
-  const brief =
+  const brief = lead.project_brief ?? {};
+  const visualFindings =
     lead.project_brief === null || lead.project_brief === undefined
       ? "No se recibio analisis visual de imagenes."
       : JSON.stringify(lead.project_brief, null, 2);
+  const briefFields = [
+    ["resumen", "Resumen"],
+    ["tipo_servicio", "Tipo de servicio"],
+    ["stack_sugerido", "Stack sugerido"],
+    ["arquitectura_despliegue", "Arquitectura de despliegue"],
+    ["usuarios", "Usuarios"],
+    ["modulos", "Modulos"],
+    ["flujos_clave", "Flujos clave"],
+    ["recomendaciones_dadas", "Recomendaciones dadas"],
+    ["hallazgos_visuales", "Hallazgos visuales"],
+    ["entidades_datos", "Entidades de datos"],
+    ["integraciones", "Integraciones"],
+    ["restricciones_no_funcionales", "Restricciones no funcionales"],
+    ["dudas_abiertas", "Dudas abiertas"],
+    ["criterios_aceptacion", "Criterios de aceptacion"],
+  ];
+  const technicalDetails = briefFields
+    .map(
+      ([key, label]) =>
+        `### ${label}\n\n${escapeInline(brief?.[key])}`,
+    )
+    .join("\n\n");
+  const budget =
+    lead.presupuesto_cop === null || lead.presupuesto_cop === undefined
+      ? "Por confirmar"
+      : `${escapeInline(lead.presupuesto_cop)}${typeof lead.presupuesto_cop === "number" ? " COP" : ""}`;
 
   return `# Especificacion de proyecto
 
@@ -74,44 +101,39 @@ export function buildCopilotSpecMarkdown(leadRow, messages) {
 
 ## Resumen del cliente y atribucion UTM
 
-- **Cliente:** ${escapeInline(lead.nombre)}
+**Ficha del cliente y atribucion UTM**
+
+- **Nombre:** ${escapeInline(lead.nombre)}
 - **Contacto:** ${escapeInline(lead.contacto)}
 - **Proyecto:** ${escapeInline(projectName)}
-- **Presupuesto indicado:** ${escapeInline(lead.presupuesto_cop)}
+- **Presupuesto indicado (COP):** ${budget}
 - **Session ID:** ${escapeInline(lead.session_id)}
 - **UTM source:** ${escapeInline(lead.utm_source)}
 - **UTM medium:** ${escapeInline(lead.utm_medium)}
 - **UTM campaign:** ${escapeInline(lead.utm_campaign)}
+- **attachments_count:** ${escapeInline(lead.attachments_count ?? 0)}
 
-### Contexto de la conversacion
+## Historial resumido de la conversacion
+
+Se incluyen como maximo los 12 mensajes mas recientes disponibles:
 
 ${getConversation(messages)}
 
-## Alcance y exclusiones comerciales
+## Arquitectura y levantamiento tecnico
 
-### Alcance inicial
+Los siguientes datos provienen del brief del proyecto; confirmar los valores pendientes con el cliente.
 
-- Entender y documentar los flujos principales de **${escapeInline(projectName)}**.
-- Definir una primera entrega funcional con interfaz, reglas de negocio, persistencia y pruebas acordadas con el cliente.
-- Delimitar integraciones, roles y datos despues de resolver las dudas abiertas.
-
-### Excluye la tarifa de desarrollo, salvo acuerdo escrito
-
-- Dominio, hosting, servidores e infraestructura en la nube.
-- Consumo de APIs de inteligencia artificial y otros servicios de terceros.
-- Funcionalidades, integraciones o soporte que no esten expresamente incluidos en el alcance aprobado.
-- Condiciones comerciales de referencia: pago 50% anticipo / 50% contra entrega y 30 dias calendario de soporte correctivo sobre lo entregado.
+${technicalDetails}
 
 ## Hallazgos visuales de las imagenes adjuntas
 
-${quoteBlock(brief)}
+${quoteBlock(visualFindings)}
 
-- **Cantidad de adjuntos registrada:** ${escapeInline(lead.attachments_count ?? 0)}
 - Las observaciones visuales son referencias de diseno; no confirman por si solas reglas funcionales o requisitos de accesibilidad.
 
 ## Arquitectura sugerida
 
-Evaluar una de estas opciones segun el equipo, integraciones y requisitos confirmados:
+Tomar el stack y despliegue indicados arriba como propuesta inicial. Confirmar integraciones, volumen, seguridad y operacion antes de elegir la arquitectura final.
 
 - **Java Spring Boot + SQL** para una API estructurada, con validacion de dominio y persistencia relacional.
 - **Node.js + SQL** para una API JavaScript/TypeScript con persistencia relacional.
@@ -120,7 +142,7 @@ Evaluar una de estas opciones segun el equipo, integraciones y requisitos confir
 
 ## Entidades y tablas propuestas
 
-Propuesta inicial, sujeta al alcance funcional:
+Propuesta inicial, sujeta al alcance funcional y a las entidades listadas en el brief:
 
 | Entidad / tabla | Proposito | Campos iniciales sugeridos |
 | --- | --- | --- |
@@ -139,7 +161,7 @@ Propuesta inicial, sujeta al alcance funcional:
 
 ## Criterios de aceptacion verificables
 
-1. Los flujos de usuario acordados se implementan y se pueden completar en una prueba de extremo a extremo.
+1. Los flujos y criterios del brief confirmados con el cliente se implementan y se pueden completar en pruebas de extremo a extremo.
 2. Los endpoints validan entradas; los casos validos persisten y se recuperan, y las entradas invalidas responden con errores 4xx.
 3. Las entidades mantienen las relaciones e invariantes acordadas y cuentan con pruebas de persistencia.
 4. Los adjuntos, si se incluyen, se almacenan fuera de la base de datos como binarios y su acceso se valida.
@@ -158,7 +180,70 @@ Propuesta inicial, sujeta al alcance funcional:
 ## Prompt para Copilot Agent
 
 \`\`\`text
-Lee este SPEC.md y el repositorio antes de proponer cambios. Primero resume la arquitectura existente y contrasta cada requisito con el codigo actual. Implementa solo el alcance confirmado, en pasos pequenos y verificables. Usa las entidades, endpoints y criterios de aceptacion como propuestas que deben confirmarse, no como requisitos ya aprobados. Respeta las convenciones del proyecto, agrega pruebas enfocadas, ejecuta las pruebas y validaciones pertinentes, y reporta cualquier duda o decision pendiente. No incluyas secretos ni credenciales en codigo, logs o documentacion.
+Actua como Copilot Fusion / Agent y usa este documento como especificacion de trabajo. Lee primero el repositorio y sus instrucciones; resume la arquitectura, estructura de carpetas, convenciones y pruebas existentes antes de proponer cambios. Implementa unicamente el MVP y los criterios confirmados; identifica como preguntas cualquier dato "Por confirmar" y no inventes decisiones de negocio.
+
+Organiza el trabajo en cambios pequenos que respeten la estructura existente: separa responsabilidades entre interfaz, logica de negocio, persistencia e integraciones siguiendo los patrones ya presentes, sin crear capas o dependencias innecesarias. Valida entradas en los limites del sistema, controla errores de forma explicita y protege credenciales, datos personales y archivos. No guardes secretos ni contenido base64 en codigo, logs o documentacion.
+
+Agrega pruebas unitarias para reglas y validaciones y pruebas de integracion para flujos, persistencia e integraciones acordadas. Verifica criterios de aceptacion con casos validos y casos invalidos, ejecuta las pruebas y comprobaciones relevantes del repositorio, y reporta archivos cambiados, comandos ejecutados, resultados y dudas pendientes. No declares terminado un requisito que no tenga una verificacion correspondiente.
 \`\`\`
+
+## Alcance y exclusiones comerciales
+
+### Alcance inicial del MVP
+
+- Entender y documentar los flujos principales de **${escapeInline(projectName)}**.
+- Definir una primera entrega funcional con interfaz, reglas de negocio, persistencia y pruebas acordadas con el cliente.
+- Delimitar integraciones, roles y datos despues de resolver las dudas abiertas.
+
+### Exclusiones expresas
+
+- El dominio, hosting, servidores en la nube e infraestructura son por cuenta del cliente.
+- El consumo de APIs de inteligencia artificial y otros servicios de terceros es por cuenta del cliente.
+- Funcionalidades, integraciones o soporte que no esten expresamente incluidos en el alcance aprobado.
+
+## Borrador de propuesta formal y contrato de servicios
+
+**Lugar:** Bogota, Colombia.
+**Partes:** prestador de servicios y cliente identificados en la aprobacion comercial.
+**Estado:** borrador de referencia sujeto a revision y aprobacion expresa de ambas partes; no sustituye la asesoria juridica.
+
+### 1. Objeto y alcance del MVP
+
+El prestador implementara un MVP de **${escapeInline(projectName)}**, limitado a los modulos, flujos, integraciones y criterios de aceptacion descritos en este documento y aprobados por escrito. Los cambios de alcance requieren estimacion y aprobacion separadas.
+
+### 2. Entregables
+
+- Especificacion funcional y tecnica del alcance aprobado.
+- MVP funcional con los modulos, flujos e integraciones aprobados.
+- Codigo fuente de lo desarrollado y guia basica de configuracion y uso.
+- Pruebas acordadas y entrega de resultados de validacion.
+
+### 3. Plazo de referencia
+
+Plazo estimado de **4 a 8 semanas calendario** desde la aprobacion del alcance, el pago del anticipo y la entrega de accesos e insumos necesarios. El cronograma definitivo se acuerda por escrito y puede ajustarse por cambios de alcance o demoras atribuibles a terceros o al cliente.
+
+### 4. Inversion y forma de pago
+
+**Inversion de referencia:** ${budget}. El valor final, impuestos aplicables y vigencia de la oferta deben confirmarse en la propuesta aprobada.
+
+- **50% de anticipo** para iniciar el trabajo.
+- **50% contra entrega** del MVP acordado.
+- Medios de pago: transferencia bancaria, Nequi, Daviplata, Bre-B y PSE.
+
+### 5. Exclusiones y costos a cargo del cliente
+
+No estan incluidos en la inversion y seran pagados directamente por el cliente: dominio, hosting, servidores en la nube, consumo de APIs de IA, licencias y servicios de terceros. Tampoco se incluyen cambios de alcance ni desarrollos no descritos y aprobados por escrito.
+
+### 6. Propiedad intelectual
+
+La cesion al cliente de la propiedad intelectual y los derechos patrimoniales sobre los entregables desarrollados especificamente para el proyecto queda condicionada al pago total, incluido el pago final. Las herramientas, componentes y materiales preexistentes de cada parte conservan su titularidad.
+
+### 7. Confidencialidad
+
+Las partes acuerdan confidencialidad y mantendran reservada la informacion no publica recibida para ejecutar el proyecto; la usaran unicamente para ese fin, salvo autorizacion escrita o deber legal aplicable.
+
+### 8. Soporte correctivo
+
+Se incluyen **30 dias calendario** de soporte correctivo contados desde la entrega para corregir bugs reproducibles atribuibles a lo entregado y dentro del alcance aprobado. Nuevas funcionalidades, cambios solicitados y fallas de servicios de terceros se cotizaran por separado.
 `;
 }

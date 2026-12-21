@@ -60,14 +60,42 @@ test("lead-created webhook authenticates requests and notifies Discord", async (
   const originalFetch = globalThis.fetch;
   const originalSecret = process.env.LEAD_WEBHOOK_SECRET;
   const originalDiscordUrl = process.env.DISCORD_WEBHOOK_URL;
+  const originalSupabaseUrl = process.env.SUPABASE_URL;
+  const originalSupabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
   const discordRequests = [];
+  const supabaseRequests = [];
   let discordResponseOk = true;
+  let messageQueryFails = false;
   let server;
 
   process.env.LEAD_WEBHOOK_SECRET = "test-webhook-secret";
   process.env.DISCORD_WEBHOOK_URL =
     "https://discord.com/api/webhooks/test-id/test-token";
+  process.env.SUPABASE_URL = "https://supabase.test";
+  process.env.SUPABASE_SERVICE_ROLE_KEY = "test-only-service-role-key";
   globalThis.fetch = async (input, options) => {
+    if (String(input).startsWith("https://supabase.test/")) {
+      supabaseRequests.push({ url: String(input), options });
+      if (messageQueryFails) {
+        return new Response(JSON.stringify({ code: "test_query_failure" }), {
+          status: 500,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(
+        JSON.stringify([
+          { role: "user", content: "Necesito gestionar mis ventas" },
+          { role: "assistant", content: "Definiremos el alcance." },
+        ]),
+        {
+          status: 200,
+          headers: {
+            "Content-Type": "application/json",
+            "Content-Range": "0-1/2",
+          },
+        },
+      );
+    }
     discordRequests.push({ url: String(input), options });
     return { ok: discordResponseOk, status: discordResponseOk ? 204 : 500 };
   };
@@ -87,6 +115,16 @@ test("lead-created webhook authenticates requests and notifies Discord", async (
       delete process.env.DISCORD_WEBHOOK_URL;
     } else {
       process.env.DISCORD_WEBHOOK_URL = originalDiscordUrl;
+    }
+    if (originalSupabaseUrl === undefined) {
+      delete process.env.SUPABASE_URL;
+    } else {
+      process.env.SUPABASE_URL = originalSupabaseUrl;
+    }
+    if (originalSupabaseKey === undefined) {
+      delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+    } else {
+      process.env.SUPABASE_SERVICE_ROLE_KEY = originalSupabaseKey;
     }
     await close(server);
   });
@@ -162,7 +200,19 @@ test("lead-created webhook authenticates requests and notifies Discord", async (
     "https://discord.com/api/webhooks/test-id/test-token",
   );
   assert.equal(discordRequests[0].options.method, "POST");
-  const discordPayload = JSON.parse(discordRequests[0].options.body);
+  const discordForm = discordRequests[0].options.body;
+  assert.ok(discordForm instanceof FormData);
+  assert.equal(discordRequests[0].options.headers, undefined);
+  assert.equal(supabaseRequests.length, 1);
+  assert.match(supabaseRequests[0].url, /session_id=eq\.session-123/);
+  const discordPayload = JSON.parse(discordForm.get("payload_json"));
+  const specFile = discordForm.get("files[0]");
+  assert.ok(specFile instanceof Blob);
+  assert.equal(specFile.name, "spec-session-123.md");
+  assert.equal(specFile.type, "text/markdown; charset=utf-8");
+  const specMarkdown = await specFile.text();
+  assert.match(specMarkdown, /Necesito gestionar mis ventas/);
+  assert.match(specMarkdown, /Borrador de propuesta formal y contrato de servicios/);
   assert.equal(discordPayload.allowed_mentions.parse.length, 0);
   assert.ok(discordPayload.content.length <= 1900);
   assert.doesNotMatch(
@@ -218,6 +268,34 @@ test("lead-created webhook authenticates requests and notifies Discord", async (
   });
   assert.equal(discordRequests.length, 1);
 
+  const updateWithBriefChangesResponse = await originalFetch(
+    `${apiUrl}/api/webhooks/lead-created`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-webhook-secret": "test-webhook-secret",
+      },
+      body: JSON.stringify({
+        type: "UPDATE",
+        record: {
+          session_id: "session-123",
+          project_brief: { resumen: "Brief actualizado" },
+        },
+        old_record: {
+          session_id: "session-123",
+          project_brief: { resumen: "Brief anterior" },
+        },
+      }),
+    },
+  );
+  assert.equal(updateWithBriefChangesResponse.status, 200);
+  assert.equal(discordRequests.length, 2);
+  assert.match(
+    await discordRequests[1].options.body.get("files[0]").text(),
+    /Brief actualizado/,
+  );
+
   const longLeadResponse = await originalFetch(
     `${apiUrl}/api/webhooks/lead-created`,
     {
@@ -230,12 +308,35 @@ test("lead-created webhook authenticates requests and notifies Discord", async (
     },
   );
   assert.equal(longLeadResponse.status, 200);
-  assert.equal(discordRequests.length, 2);
+  assert.equal(discordRequests.length, 3);
   const truncatedDiscordContent = JSON.parse(
-    discordRequests[1].options.body,
+    discordRequests[2].options.body.get("payload_json"),
   ).content;
   assert.equal(truncatedDiscordContent.length, 1900);
   assert.doesNotMatch(truncatedDiscordContent, /[\uD800-\uDBFF]$/);
+
+  messageQueryFails = true;
+  const failedMessageQueryResponse = await originalFetch(
+    `${apiUrl}/api/webhooks/lead-created`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-webhook-secret": "test-webhook-secret",
+      },
+      body: JSON.stringify({
+        record: { session_id: "session/unsafe", nombre: "Ana" },
+      }),
+    },
+  );
+  assert.equal(failedMessageQueryResponse.status, 200);
+  assert.equal(discordRequests.length, 4);
+  const failedQueryForm = discordRequests[3].options.body;
+  assert.equal(failedQueryForm.get("files[0]").name, "spec-session_unsafe.md");
+  assert.match(
+    await failedQueryForm.get("files[0]").text(),
+    /No hay mensajes de chat disponibles/,
+  );
 
   discordResponseOk = false;
   const discordErrorResponse = await originalFetch(
@@ -250,6 +351,7 @@ test("lead-created webhook authenticates requests and notifies Discord", async (
     },
   );
   assert.equal(discordErrorResponse.status, 502);
+  assert.equal(discordRequests.length, 5);
   assert.deepEqual(await discordErrorResponse.json(), {
     error: "Error enviando notificacion",
   });
@@ -270,7 +372,7 @@ test("lead-created webhook authenticates requests and notifies Discord", async (
   assert.deepEqual(await unconfiguredResponse.json(), {
     error: "Notificaciones no configuradas",
   });
-  assert.equal(discordRequests.length, 3);
+  assert.equal(discordRequests.length, 5);
 });
 
 test("chat validates and saves optional attribution with valid leads", async (t) => {
@@ -671,6 +773,10 @@ test("serverless import stays healthy and reports incomplete configuration", asy
   copyFileSync(
     path.join(rootDir, "src", "chat-utils.js"),
     path.join(tempSrc, "chat-utils.js"),
+  );
+  copyFileSync(
+    path.join(rootDir, "src", "spec-utils.js"),
+    path.join(tempSrc, "spec-utils.js"),
   );
 
   const serverProcess = spawn(

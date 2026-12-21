@@ -147,6 +147,7 @@ async function saveMessage(
 }
 
 const app = express();
+app.set("trust proxy", 1);
 
 app.use(
   cors({
@@ -177,6 +178,7 @@ const chatLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: "Demasiadas peticiones. Intenta de nuevo en un minuto." },
+  validate: { forwardedHeader: false },
 });
 
 app.get("/api/health", (_req, res) => {

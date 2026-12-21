@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { timingSafeEqual } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import express from "express";
 import cors from "cors";
@@ -202,6 +203,82 @@ const chatLimiter = rateLimit({
 
 app.get("/api/health", (_req, res) => {
   res.json({ status: "ok" });
+});
+
+app.post("/api/webhooks/lead-created", async (req, res) => {
+  const expectedSecret = process.env.LEAD_WEBHOOK_SECRET;
+  const suppliedSecret = req.get("x-webhook-secret");
+  if (!expectedSecret || typeof suppliedSecret !== "string") {
+    return res.status(401).json({ error: "No autorizado" });
+  }
+
+  const expectedBuffer = Buffer.from(expectedSecret);
+  const suppliedBuffer = Buffer.from(suppliedSecret);
+  if (
+    expectedBuffer.length !== suppliedBuffer.length ||
+    !timingSafeEqual(expectedBuffer, suppliedBuffer)
+  ) {
+    return res.status(401).json({ error: "No autorizado" });
+  }
+
+  const discordWebhookUrl = process.env.DISCORD_WEBHOOK_URL;
+  if (
+    !discordWebhookUrl?.startsWith(
+      "https://discord.com/api/webhooks/",
+    )
+  ) {
+    return res
+      .status(503)
+      .json({ error: "Notificaciones no configuradas" });
+  }
+
+  const lead = req.body?.record ?? req.body ?? {};
+  const fields = [
+    ["Nombre", lead?.nombre],
+    ["Contacto", lead?.contacto],
+    ["Proyecto", lead?.proyecto],
+    ["Presupuesto COP", lead?.presupuesto_cop],
+    ["UTM source", lead?.utm_source],
+    ["UTM medium", lead?.utm_medium],
+    ["UTM campaign", lead?.utm_campaign],
+    ["Session ID", lead?.session_id],
+  ];
+  const text = [
+    "Nuevo prospecto",
+    ...fields.map(
+      ([label, value]) =>
+        `${label}: ${String(value ?? "No especificado").replace(/\s+/g, " ").trim()}`,
+    ),
+  ]
+    .join("\n")
+    .slice(0, 1900);
+
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 8000);
+
+  try {
+    const discordResponse = await fetch(discordWebhookUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        content: text,
+        allowed_mentions: { parse: [] },
+      }),
+      signal: controller.signal,
+    });
+
+    if (!discordResponse.ok) {
+      return res
+        .status(502)
+        .json({ error: "Error enviando notificacion" });
+    }
+
+    return res.json({ ok: true });
+  } catch {
+    return res.status(502).json({ error: "Error enviando notificacion" });
+  } finally {
+    clearTimeout(timeoutId);
+  }
 });
 
 app.post("/api/chat", chatLimiter, async (req, res) => {

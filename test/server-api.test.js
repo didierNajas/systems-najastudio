@@ -54,6 +54,174 @@ test("serverless default export is a function", async () => {
   assert.equal(typeof defaultExport, "function");
 });
 
+test("lead-created webhook authenticates requests and notifies Discord", async (t) => {
+  const { app } = await import("../src/server.js");
+  const originalFetch = globalThis.fetch;
+  const originalSecret = process.env.LEAD_WEBHOOK_SECRET;
+  const originalDiscordUrl = process.env.DISCORD_WEBHOOK_URL;
+  const discordRequests = [];
+  let discordResponseOk = true;
+  let server;
+
+  process.env.LEAD_WEBHOOK_SECRET = "test-webhook-secret";
+  process.env.DISCORD_WEBHOOK_URL =
+    "https://discord.com/api/webhooks/test-id/test-token";
+  globalThis.fetch = async (input, options) => {
+    discordRequests.push({ url: String(input), options });
+    return { ok: discordResponseOk, status: discordResponseOk ? 204 : 500 };
+  };
+
+  server = app.listen(0, "127.0.0.1");
+  await new Promise((resolve) => server.once("listening", resolve));
+  const apiUrl = `http://127.0.0.1:${server.address().port}`;
+
+  t.after(async () => {
+    globalThis.fetch = originalFetch;
+    if (originalSecret === undefined) {
+      delete process.env.LEAD_WEBHOOK_SECRET;
+    } else {
+      process.env.LEAD_WEBHOOK_SECRET = originalSecret;
+    }
+    if (originalDiscordUrl === undefined) {
+      delete process.env.DISCORD_WEBHOOK_URL;
+    } else {
+      process.env.DISCORD_WEBHOOK_URL = originalDiscordUrl;
+    }
+    await close(server);
+  });
+
+  delete process.env.LEAD_WEBHOOK_SECRET;
+  const missingSecretResponse = await originalFetch(
+    `${apiUrl}/api/webhooks/lead-created`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ record: { nombre: "Ana" } }),
+    },
+  );
+  assert.equal(missingSecretResponse.status, 401);
+  assert.deepEqual(await missingSecretResponse.json(), {
+    error: "No autorizado",
+  });
+
+  process.env.LEAD_WEBHOOK_SECRET = "test-webhook-secret";
+  const wrongSecretResponse = await originalFetch(
+    `${apiUrl}/api/webhooks/lead-created`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-webhook-secret": "wrong-secret",
+      },
+      body: JSON.stringify({ record: { nombre: "Ana" } }),
+    },
+  );
+  assert.equal(wrongSecretResponse.status, 401);
+  assert.deepEqual(await wrongSecretResponse.json(), {
+    error: "No autorizado",
+  });
+  assert.equal(discordRequests.length, 0);
+
+  const successResponse = await originalFetch(
+    `${apiUrl}/api/webhooks/lead-created`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-webhook-secret": "test-webhook-secret",
+      },
+      body: JSON.stringify({
+        record: {
+          nombre: "Ana",
+          contacto: "ana@example.com",
+          proyecto: "Landing",
+          presupuesto_cop: 1000000,
+          utm_source: "instagram",
+          utm_medium: "social",
+          utm_campaign: "navidad",
+          session_id: "session-123",
+        },
+      }),
+    },
+  );
+  assert.equal(successResponse.status, 200);
+  assert.deepEqual(await successResponse.json(), { ok: true });
+  assert.equal(discordRequests.length, 1);
+  assert.equal(
+    discordRequests[0].url,
+    "https://discord.com/api/webhooks/test-id/test-token",
+  );
+  assert.equal(discordRequests[0].options.method, "POST");
+  const discordPayload = JSON.parse(discordRequests[0].options.body);
+  assert.equal(discordPayload.allowed_mentions.parse.length, 0);
+  assert.ok(discordPayload.content.length <= 1900);
+  for (const value of [
+    "Ana",
+    "ana@example.com",
+    "Landing",
+    "1000000",
+    "instagram",
+    "social",
+    "navidad",
+    "session-123",
+  ]) {
+    assert.ok(discordPayload.content.includes(value));
+  }
+
+  const longLeadResponse = await originalFetch(
+    `${apiUrl}/api/webhooks/lead-created`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-webhook-secret": "test-webhook-secret",
+      },
+      body: JSON.stringify({ nombre: "N".repeat(2500) }),
+    },
+  );
+  assert.equal(longLeadResponse.status, 200);
+  assert.equal(discordRequests.length, 2);
+  assert.equal(
+    JSON.parse(discordRequests[1].options.body).content.length,
+    1900,
+  );
+
+  discordResponseOk = false;
+  const discordErrorResponse = await originalFetch(
+    `${apiUrl}/api/webhooks/lead-created`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-webhook-secret": "test-webhook-secret",
+      },
+      body: JSON.stringify({ nombre: "Ana" }),
+    },
+  );
+  assert.equal(discordErrorResponse.status, 502);
+  assert.deepEqual(await discordErrorResponse.json(), {
+    error: "Error enviando notificacion",
+  });
+
+  process.env.DISCORD_WEBHOOK_URL = "https://example.com/webhook";
+  const unconfiguredResponse = await originalFetch(
+    `${apiUrl}/api/webhooks/lead-created`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-webhook-secret": "test-webhook-secret",
+      },
+      body: JSON.stringify({ nombre: "Ana" }),
+    },
+  );
+  assert.equal(unconfiguredResponse.status, 503);
+  assert.deepEqual(await unconfiguredResponse.json(), {
+    error: "Notificaciones no configuradas",
+  });
+  assert.equal(discordRequests.length, 3);
+});
+
 test("chat validates and saves optional attribution with valid leads", async (t) => {
   const leadUpserts = [];
   const supabaseServer = createHttpServer(async (request, response) => {

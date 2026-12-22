@@ -1,7 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
 import { timingSafeEqual } from "node:crypto";
-import { isDeepStrictEqual } from "node:util";
 import { fileURLToPath } from "node:url";
 import express from "express";
 import cors from "cors";
@@ -11,6 +10,7 @@ import { createClient } from "@supabase/supabase-js";
 import {
   buildClientFileStem,
   buildCopilotSpecMarkdown,
+  validateContractReadiness,
 } from "./spec-utils.js";
 import {
   extractLeadData,
@@ -347,13 +347,28 @@ app.post("/api/webhooks/lead-created", async (req, res) => {
     return res.status(401).json({ error: "No autorizado" });
   }
 
-  const lead = req.body?.record ?? req.body ?? {};
+  const record = req.body?.record ?? req.body ?? {};
   const oldRecord = req.body?.old_record;
-  if (
-    req.body?.type === "UPDATE" &&
-    isDeepStrictEqual(lead?.project_brief, oldRecord?.project_brief)
-  ) {
-    return res.status(200).json({ ok: true, skipped: true });
+  const isComplete =
+    record?.project_brief?.estado_levantamiento === "completo";
+  const wasComplete =
+    oldRecord?.project_brief?.estado_levantamiento === "completo";
+  const readiness = validateContractReadiness(record);
+  if (!isComplete || !readiness.ready) {
+    return res.status(200).json({
+      ok: true,
+      skipped: true,
+      reason: !isComplete
+        ? "awaiting_client_confirmation"
+        : "incomplete_brief",
+    });
+  }
+  if (isComplete && wasComplete) {
+    return res.status(200).json({
+      ok: true,
+      skipped: true,
+      reason: "already_completed",
+    });
   }
 
   const discordWebhookUrl = process.env.DISCORD_WEBHOOK_URL;
@@ -369,44 +384,30 @@ app.post("/api/webhooks/lead-created", async (req, res) => {
 
   const statusFields = [];
   const fields = [
-    ["Nombre", lead?.nombre],
-    ["Contacto", lead?.contacto],
-    ["Proyecto", lead?.proyecto],
-    ["Presupuesto COP", lead?.presupuesto_cop],
-    ["UTM source", lead?.utm_source],
-    ["UTM medium", lead?.utm_medium],
-    ["UTM campaign", lead?.utm_campaign],
-    ["Session ID", lead?.session_id],
+    ["Nombre", record?.nombre],
+    ["Contacto", record?.contacto],
+    ["Proyecto", record?.proyecto],
+    ["Presupuesto COP", record?.presupuesto_cop],
+    ["UTM source", record?.utm_source],
+    ["UTM medium", record?.utm_medium],
+    ["UTM campaign", record?.utm_campaign],
+    ["Session ID", record?.session_id],
   ];
-  const projectBrief = lead?.project_brief ?? {};
-  if (projectBrief.estado_levantamiento === "completo") {
-    const proposalCommand = lead?.session_id
-      ? `npm run proposal:pdf -- ${lead.session_id}`
-      : "npm run proposal:pdf -- <session_id>";
-    statusFields.push([
-      "Levantamiento",
-      `Completo; listo para ${proposalCommand}`,
-    ]);
-  } else {
-    const pendingPoints = Array.isArray(projectBrief.puntos_pendientes)
-      ? projectBrief.puntos_pendientes
-      : [];
-    statusFields.push(["Levantamiento", "En progreso"]);
-    statusFields.push([
-      "Puntos pendientes",
-      pendingPoints.length > 0
-        ? pendingPoints.join(", ")
-        : "No especificados",
-    ]);
-  }
-  if (lead?.session_id !== undefined && lead.session_id !== null) {
+  const proposalCommand = record?.session_id
+    ? `npm run proposal:pdf -- ${record.session_id}`
+    : "npm run proposal:pdf -- <session_id>";
+  statusFields.push([
+    "Levantamiento",
+    `Completo; listo para ${proposalCommand}`,
+  ]);
+  if (record?.session_id !== undefined && record.session_id !== null) {
     fields.push([
       "Comando de exportación",
-      `node --env-file=.env src/export-copilot-spec.js ${lead.session_id}`,
+      `node --env-file=.env src/export-copilot-spec.js ${record.session_id}`,
     ]);
   }
-  if (lead?.attachments_count !== undefined) {
-    fields.push(["Attachments count", lead.attachments_count]);
+  if (record?.attachments_count !== undefined) {
+    fields.push(["Attachments count", record.attachments_count]);
   }
   for (const [key, label] of [
     ["resumen", "Plan técnico - resumen"],
@@ -416,7 +417,7 @@ app.post("/api/webhooks/lead-created", async (req, res) => {
     ["hallazgos_visuales", "Plan técnico - hallazgos visuales"],
     ["dudas_abiertas", "Plan técnico - dudas abiertas"],
   ]) {
-    const value = lead?.project_brief?.[key];
+    const value = record?.project_brief?.[key];
     if (value !== undefined && value !== null) {
       fields.push([label, value]);
     }
@@ -443,9 +444,9 @@ app.post("/api/webhooks/lead-created", async (req, res) => {
     .slice(0, 1900)
     .replace(/[\uD800-\uDBFF]$/, "\uFFFD");
 
-  const messages = await getLeadChatMessages(lead?.session_id);
-  const specMarkdown = buildCopilotSpecMarkdown(lead, messages);
-  const fileStem = buildClientFileStem(lead);
+  const messages = await getLeadChatMessages(record?.session_id);
+  const specMarkdown = buildCopilotSpecMarkdown(record, messages);
+  const fileStem = buildClientFileStem(record);
   const formData = new FormData();
   formData.append(
     "payload_json",

@@ -104,6 +104,48 @@ test("lead-created webhook authenticates requests and notifies Discord", async (
   server = app.listen(0, "127.0.0.1");
   await new Promise((resolve) => server.once("listening", resolve));
   const apiUrl = `http://127.0.0.1:${server.address().port}`;
+  const makeReadyRecord = (overrides = {}) => {
+    const baseRecord = {
+      nombre: "Ana",
+      contacto: "ana@example.com",
+      proyecto: "Landing",
+      presupuesto_cop: 1000000,
+      utm_source: "instagram",
+      utm_medium: "social",
+      utm_campaign: "navidad",
+      session_id: "session-123",
+      attachments_count: 2,
+      project_brief: {
+        resumen: "Tienda de productos artesanales",
+        estado_levantamiento: "completo",
+        puntos_pendientes: [],
+        tipo_servicio: "E-commerce",
+        stack_sugerido: ["Node.js", "PostgreSQL"],
+        modulos: ["Catálogo", "Pagos"],
+        flujos_clave: ["Consultar el catálogo"],
+        plan_demo_50_porciento: "Presentar el flujo de catálogo en una demo.",
+        hallazgos_visuales: ["Diseño adaptable"],
+        dudas_abiertas: ["¿Cuántos productos iniciales?"],
+      },
+    };
+    return {
+      ...baseRecord,
+      ...overrides,
+      project_brief: {
+        ...baseRecord.project_brief,
+        ...overrides.project_brief,
+      },
+    };
+  };
+  const postWebhook = (body) =>
+    originalFetch(`${apiUrl}/api/webhooks/lead-created`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-webhook-secret": "test-webhook-secret",
+      },
+      body: JSON.stringify(body),
+    });
 
   t.after(async () => {
     globalThis.fetch = originalFetch;
@@ -162,39 +204,71 @@ test("lead-created webhook authenticates requests and notifies Discord", async (
   });
   assert.equal(discordRequests.length, 0);
 
-  const successResponse = await originalFetch(
-    `${apiUrl}/api/webhooks/lead-created`,
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-webhook-secret": "test-webhook-secret",
+  const inProgressResponse = await postWebhook({
+    type: "INSERT",
+    record: makeReadyRecord({
+      project_brief: {
+        estado_levantamiento: "en_progreso",
+        puntos_pendientes: ["Confirmar reglas de negocio"],
       },
-      body: JSON.stringify({
-        record: {
-          nombre: "Ana",
-          contacto: "ana@example.com",
-          proyecto: "Landing",
-          presupuesto_cop: 1000000,
-          utm_source: "instagram",
-          utm_medium: "social",
-          utm_campaign: "navidad",
-          session_id: "session-123",
-          attachments_count: 2,
-          project_brief: {
-            resumen: "Tienda de productos artesanales",
-            estado_levantamiento: "completo",
-            puntos_pendientes: [],
-            tipo_servicio: "E-commerce",
-            stack_sugerido: ["Node.js", "PostgreSQL"],
-            modulos: ["Catálogo", "Pagos"],
-            hallazgos_visuales: ["Diseño adaptable"],
-            dudas_abiertas: ["¿Cuántos productos iniciales?"],
-          },
-        },
-      }),
+    }),
+  });
+  assert.equal(inProgressResponse.status, 200);
+  assert.deepEqual(await inProgressResponse.json(), {
+    ok: true,
+    skipped: true,
+    reason: "awaiting_client_confirmation",
+  });
+  assert.equal(discordRequests.length, 0);
+
+  const awaitingConfirmationResponse = await postWebhook({
+    type: "UPDATE",
+    record: makeReadyRecord({
+      project_brief: {
+        estado_levantamiento: "pendiente_confirmacion",
+        puntos_pendientes: ["Confirmar resumen del proyecto"],
+      },
+    }),
+    old_record: {
+      project_brief: { estado_levantamiento: "en_progreso" },
     },
-  );
+  });
+  assert.equal(awaitingConfirmationResponse.status, 200);
+  assert.deepEqual(await awaitingConfirmationResponse.json(), {
+    ok: true,
+    skipped: true,
+    reason: "awaiting_client_confirmation",
+  });
+  assert.equal(discordRequests.length, 0);
+
+  const incompleteCompleteResponse = await postWebhook({
+    type: "UPDATE",
+    record: makeReadyRecord({
+      project_brief: {
+        estado_levantamiento: "completo",
+        flujos_clave: [],
+        plan_demo_50_porciento: "",
+      },
+    }),
+    old_record: {
+      project_brief: { estado_levantamiento: "pendiente_confirmacion" },
+    },
+  });
+  assert.equal(incompleteCompleteResponse.status, 200);
+  assert.deepEqual(await incompleteCompleteResponse.json(), {
+    ok: true,
+    skipped: true,
+    reason: "incomplete_brief",
+  });
+  assert.equal(discordRequests.length, 0);
+
+  const successResponse = await postWebhook({
+    type: "UPDATE",
+    record: makeReadyRecord(),
+    old_record: {
+      project_brief: { estado_levantamiento: "pendiente_confirmacion" },
+    },
+  });
   assert.equal(successResponse.status, 200);
   assert.deepEqual(await successResponse.json(), { ok: true });
   assert.equal(discordRequests.length, 1);
@@ -275,83 +349,69 @@ test("lead-created webhook authenticates requests and notifies Discord", async (
   assert.deepEqual(await updateWithoutBriefChangesResponse.json(), {
     ok: true,
     skipped: true,
+    reason: "awaiting_client_confirmation",
   });
   assert.equal(discordRequests.length, 1);
 
-  const updateWithBriefChangesResponse = await originalFetch(
-    `${apiUrl}/api/webhooks/lead-created`,
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-webhook-secret": "test-webhook-secret",
+  const updateWithBriefChangesResponse = await postWebhook({
+    type: "UPDATE",
+    record: makeReadyRecord({
+      project_brief: {
+        resumen: "Brief actualizado",
+        estado_levantamiento: "pendiente_confirmacion",
+        puntos_pendientes: ["Confirmar fecha objetivo"],
       },
-      body: JSON.stringify({
-        type: "UPDATE",
-        record: {
-          session_id: "session-123",
-          project_brief: {
-            resumen: "Brief actualizado",
-            estado_levantamiento: "en_progreso",
-            puntos_pendientes: ["Confirmar fecha objetivo"],
-          },
-        },
-        old_record: {
-          session_id: "session-123",
-          project_brief: { resumen: "Brief anterior" },
-        },
-      }),
+    }),
+    old_record: {
+      project_brief: { estado_levantamiento: "en_progreso" },
     },
-  );
+  });
   assert.equal(updateWithBriefChangesResponse.status, 200);
-  assert.equal(discordRequests.length, 2);
-  assert.match(
-    JSON.parse(
-      discordRequests[1].options.body.get("payload_json"),
-    ).content,
-    /Puntos pendientes: Confirmar fecha objetivo/,
-  );
-  assert.match(
-    await discordRequests[1].options.body.get("files[0]").text(),
-    /Brief actualizado/,
-  );
+  assert.deepEqual(await updateWithBriefChangesResponse.json(), {
+    ok: true,
+    skipped: true,
+    reason: "awaiting_client_confirmation",
+  });
+  assert.equal(discordRequests.length, 1);
 
-  const longLeadResponse = await originalFetch(
-    `${apiUrl}/api/webhooks/lead-created`,
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-webhook-secret": "test-webhook-secret",
-      },
-      body: JSON.stringify({ nombre: `${"N".repeat(1899)}${"😀".repeat(300)}` }),
+  const alreadyCompleteResponse = await postWebhook({
+    type: "UPDATE",
+    record: makeReadyRecord(),
+    old_record: {
+      project_brief: { estado_levantamiento: "completo" },
     },
-  );
+  });
+  assert.equal(alreadyCompleteResponse.status, 200);
+  assert.deepEqual(await alreadyCompleteResponse.json(), {
+    ok: true,
+    skipped: true,
+    reason: "already_completed",
+  });
+  assert.equal(discordRequests.length, 1);
+
+  const longLeadResponse = await postWebhook({
+    type: "INSERT",
+    record: makeReadyRecord({
+      nombre: `${"N".repeat(1899)}${"😀".repeat(300)}`,
+      session_id: "long-lead-session",
+    }),
+  });
   assert.equal(longLeadResponse.status, 200);
-  assert.equal(discordRequests.length, 3);
+  assert.equal(discordRequests.length, 2);
   const truncatedDiscordContent = JSON.parse(
-    discordRequests[2].options.body.get("payload_json"),
+    discordRequests[1].options.body.get("payload_json"),
   ).content;
   assert.equal(truncatedDiscordContent.length, 1900);
   assert.doesNotMatch(truncatedDiscordContent, /[\uD800-\uDBFF]$/);
 
   messageQueryFails = true;
-  const failedMessageQueryResponse = await originalFetch(
-    `${apiUrl}/api/webhooks/lead-created`,
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-webhook-secret": "test-webhook-secret",
-      },
-      body: JSON.stringify({
-        record: { session_id: "session/unsafe", nombre: "Ana" },
-      }),
-    },
-  );
+  const failedMessageQueryResponse = await postWebhook({
+    type: "INSERT",
+    record: makeReadyRecord({ session_id: "session/unsafe" }),
+  });
   assert.equal(failedMessageQueryResponse.status, 200);
-  assert.equal(discordRequests.length, 4);
-  const failedQueryForm = discordRequests[3].options.body;
+  assert.equal(discordRequests.length, 3);
+  const failedQueryForm = discordRequests[2].options.body;
   assert.equal(
     failedQueryForm.get("files[0]").name,
     `${buildClientFileStem({
@@ -365,40 +425,26 @@ test("lead-created webhook authenticates requests and notifies Discord", async (
   );
 
   discordResponseOk = false;
-  const discordErrorResponse = await originalFetch(
-    `${apiUrl}/api/webhooks/lead-created`,
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-webhook-secret": "test-webhook-secret",
-      },
-      body: JSON.stringify({ nombre: "Ana" }),
-    },
-  );
+  const discordErrorResponse = await postWebhook({
+    type: "INSERT",
+    record: makeReadyRecord({ session_id: "discord-failure-session" }),
+  });
   assert.equal(discordErrorResponse.status, 502);
-  assert.equal(discordRequests.length, 5);
+  assert.equal(discordRequests.length, 4);
   assert.deepEqual(await discordErrorResponse.json(), {
     error: "Error enviando notificacion",
   });
 
   process.env.DISCORD_WEBHOOK_URL = "https://example.com/webhook";
-  const unconfiguredResponse = await originalFetch(
-    `${apiUrl}/api/webhooks/lead-created`,
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-webhook-secret": "test-webhook-secret",
-      },
-      body: JSON.stringify({ nombre: "Ana" }),
-    },
-  );
+  const unconfiguredResponse = await postWebhook({
+    type: "INSERT",
+    record: makeReadyRecord({ session_id: "discord-unconfigured-session" }),
+  });
   assert.equal(unconfiguredResponse.status, 503);
   assert.deepEqual(await unconfiguredResponse.json(), {
     error: "Notificaciones no configuradas",
   });
-  assert.equal(discordRequests.length, 5);
+  assert.equal(discordRequests.length, 4);
 });
 
 test("chat validates and saves optional attribution with valid leads", async (t) => {

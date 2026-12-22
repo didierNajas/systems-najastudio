@@ -126,6 +126,12 @@ test("lead-created webhook authenticates requests and notifies Discord", async (
         plan_demo_50_porciento: "Presentar el flujo de catálogo en una demo.",
         hallazgos_visuales: ["Diseño adaptable"],
         dudas_abiertas: ["¿Cuántos productos iniciales?"],
+        servicios_externos: {
+          incluidos: ["Dominio"],
+          por_cuenta_cliente: ["Hosting / servidor en la nube", "Consumo de APIs"],
+          costo_externo_estimado_cop: "250000 COP",
+          total_con_externos_cop: "3250000 COP",
+        },
       },
     };
     return {
@@ -294,7 +300,7 @@ test("lead-created webhook authenticates requests and notifies Discord", async (
   assert.match(specMarkdown, /Necesito gestionar mis ventas/);
   assert.match(
     discordPayload.content,
-    /Levantamiento: Completo; listo para npm run proposal:pdf -- session-123/,
+    /Levantamiento: Completo; listo para npm run proposal:docx -- session-123/,
   );
   assert.doesNotMatch(specMarkdown, /Borrador de propuesta formal y contrato/);
   assert.equal(discordPayload.allowed_mentions.parse.length, 0);
@@ -319,7 +325,9 @@ test("lead-created webhook authenticates requests and notifies Discord", async (
     'Plan técnico - módulos: ["Catálogo","Pagos"]',
     'Plan técnico - hallazgos visuales: ["Diseño adaptable"]',
     'Plan técnico - dudas abiertas: ["¿Cuántos productos iniciales?"]',
+    'Plan técnico - servicios externos: {"incluidos":["Dominio"],"por_cuenta_cliente":["Hosting / servidor en la nube","Consumo de APIs"],"costo_externo_estimado_cop":"250000 COP","total_con_externos_cop":"3250000 COP"}',
     "node --env-file=.env src/export-copilot-spec.js session-123",
+    "npm run proposal:docx -- session-123",
   ]) {
     assert.ok(discordPayload.content.includes(value));
   }
@@ -548,7 +556,10 @@ test("chat validates and saves optional attribution with valid leads", async (t)
       : lastContent;
     let content =
       'Propuesta lista.\nLEAD_DATA: {"nombre":"Ana","contacto":"ana@example.com","proyecto":"Landing","presupuesto_cop":"1000000"}';
-    if (text?.includes("brief sin lead vacio")) {
+    if (text?.includes("levantamiento completo")) {
+      content =
+        'Resumen confirmado.\nLEAD_DATA: {"nombre":"Ana","contacto":"ana@example.com","proyecto":"Landing","presupuesto_cop":"1000000"}\nPROJECT_BRIEF: {"estado_levantamiento":"completo","resumen":"Landing para una marca","tipo_servicio":"landing","inversion_desarrollo_cop":"$950.000 COP","modulos":["Página principal"],"flujos_clave":["Consultar servicios"],"plan_demo_50_porciento":"Presentar una demo funcional.","servicios_externos":{"incluidos":[],"por_cuenta_cliente":[],"costo_externo_estimado_cop":"$0 COP","total_con_externos_cop":"$950.000 COP"}}';
+    } else if (text?.includes("brief sin lead vacio")) {
       content = 'PROJECT_BRIEF: {"visual":"Dashboard"}';
     } else if (text?.includes("brief sin lead")) {
       content = 'Analisis.\nPROJECT_BRIEF: {"visual":"Dashboard"}';
@@ -677,22 +688,22 @@ test("chat validates and saves optional attribution with valid leads", async (t)
     utmMedium: "social",
     utmCampaign: "najas-systems-studio-2026-12-17",
   };
-  for (const [index, extraBody] of [
-    [1, { attribution }],
-    [2, { attribution: camelCaseAttribution }],
-    [3, {}],
+  for (const [index, extraBody, message, expectedLeadSaved] of [
+    [1, { attribution }, "Cotizar un proyecto", false],
+    [2, { attribution: camelCaseAttribution }, "Definir alcance", false],
+    [3, {}, "levantamiento completo confirmado", true],
   ]) {
     const chatResponse = await fetch(`http://127.0.0.1:${apiPort}/api/chat`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         sessionId: `web-session-${index}`,
-        message: "Quiero diseñar una experiencia interactiva para una marca",
+        message,
         ...extraBody,
       }),
     });
     assert.equal(chatResponse.status, 200);
-    assert.equal((await chatResponse.json()).leadSaved, true);
+    assert.equal((await chatResponse.json()).leadSaved, expectedLeadSaved);
   }
 
   assert.equal(leadUpserts.length, 3);

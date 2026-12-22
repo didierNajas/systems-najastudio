@@ -394,8 +394,8 @@ app.post("/api/webhooks/lead-created", async (req, res) => {
     ["Session ID", record?.session_id],
   ];
   const proposalCommand = record?.session_id
-    ? `npm run proposal:pdf -- ${record.session_id}`
-    : "npm run proposal:pdf -- <session_id>";
+    ? `npm run proposal:docx -- ${record.session_id}`
+    : "npm run proposal:docx -- <session_id>";
   statusFields.push([
     "Levantamiento",
     `Completo; listo para ${proposalCommand}`,
@@ -416,6 +416,7 @@ app.post("/api/webhooks/lead-created", async (req, res) => {
     ["modulos", "Plan técnico - módulos"],
     ["hallazgos_visuales", "Plan técnico - hallazgos visuales"],
     ["dudas_abiertas", "Plan técnico - dudas abiertas"],
+    ["servicios_externos", "Plan técnico - servicios externos"],
   ]) {
     const value = record?.project_brief?.[key];
     if (value !== undefined && value !== null) {
@@ -659,7 +660,7 @@ app.post("/api/chat", chatLimiter, async (req, res) => {
         console.error("Error guardando lead:", leadError.code || "db_error");
         briefPending = projectBrief !== null;
       } else {
-        leadSaved = true;
+        leadSaved = projectBrief?.estado_levantamiento === "completo";
       }
     } else if (projectBrief !== null) {
       const { data: existingLead, error: existingLeadError } = await supabase
@@ -697,6 +698,8 @@ app.post("/api/chat", chatLimiter, async (req, res) => {
             updateError.code || "db_error",
           );
           briefPending = true;
+        } else {
+          leadSaved = projectBrief.estado_levantamiento === "completo";
         }
       } else {
         briefPending = true;
@@ -706,7 +709,7 @@ app.post("/api/chat", chatLimiter, async (req, res) => {
     const replyText =
       cleanReply ||
       (leadPayload
-        ? "Gracias, ya registramos tus datos. Nuestro equipo te contactará pronto con la cotización formal."
+        ? "Gracias por compartir tus datos. Sigamos afinando el alcance para preparar un resumen y confirmarlo contigo antes de la propuesta."
         : "Gracias por compartir la referencia. Cuéntame qué funcionalidad principal quieres incluir.");
     const latencyMs = Date.now() - startedAt;
 

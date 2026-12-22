@@ -8,7 +8,8 @@
     "start": "node --env-file=.env src/server.js",
     "campaign:build": "node --env-file=.env src/build-campaign.js",
     "spec:export": "node src/export-copilot-spec.js",
-    "proposal:pdf": "node --env-file=.env src/export-proposal-pdf.js"
+    "proposal:pdf": "node --env-file=.env src/export-proposal-pdf.js",
+    "proposal:docx": "node src/export-proposal-docx.js"
   },
   "keywords": [],
   "author": "",
@@ -16,6 +17,7 @@
   "dependencies": {
     "@supabase/supabase-js": "^2.120.1",
     "cors": "^2.8.6",
+    "docx": "^9.19.0",
     "express": "^5.3.0",
     "express-rate-limit": "^8.7.6",
     "playwright": "^1.66.1",

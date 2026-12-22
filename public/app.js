@@ -296,14 +296,15 @@ export function initializeChat({
       }
 
       const visibleReply = sanitizeReply(result.reply);
+      const confirmedLeadSaved = result.leadSaved === true;
       if (visibleReply) {
         appendChatMessage(chatMessages, visibleReply, "assistant");
-      } else if (result.leadSaved !== true) {
+      } else if (!confirmedLeadSaved) {
         chatStatus.textContent = getChatErrorMessage("response");
         return;
       }
 
-      if (result.leadSaved === true) {
+      if (confirmedLeadSaved) {
         leadNotice.hidden = false;
       }
       pendingImages.length = 0;

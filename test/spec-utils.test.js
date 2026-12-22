@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
+import { inflateRawSync } from "node:zlib";
 import {
   mkdtemp,
   readFile,
@@ -16,16 +18,53 @@ import { fileURLToPath } from "node:url";
 import {
   buildClientFileStem,
   buildCopilotSpecMarkdown,
+  buildProposalContractDocxBuffer,
   buildProposalContractHtml,
   buildProposalHtml,
   validateContractReadiness,
 } from "../src/spec-utils.js";
+import { exportProposalDocx } from "../src/export-proposal-docx.js";
 import { exportProposalPdf } from "../src/export-proposal-pdf.js";
 
 const rootDir = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   "..",
 );
+
+function readDocxDocumentXml(buffer) {
+  const centralDirectorySignature = Buffer.from([0x50, 0x4b, 0x01, 0x02]);
+  let entryOffset = buffer.indexOf(centralDirectorySignature);
+
+  while (entryOffset !== -1) {
+    const fileNameLength = buffer.readUInt16LE(entryOffset + 28);
+    const extraLength = buffer.readUInt16LE(entryOffset + 30);
+    const commentLength = buffer.readUInt16LE(entryOffset + 32);
+    const fileName = buffer
+      .subarray(entryOffset + 46, entryOffset + 46 + fileNameLength)
+      .toString("utf8");
+    if (fileName === "word/document.xml") {
+      const localHeaderOffset = buffer.readUInt32LE(entryOffset + 42);
+      const localFileNameLength = buffer.readUInt16LE(localHeaderOffset + 26);
+      const localExtraLength = buffer.readUInt16LE(localHeaderOffset + 28);
+      const dataOffset =
+        localHeaderOffset + 30 + localFileNameLength + localExtraLength;
+      const compressedSize = buffer.readUInt32LE(entryOffset + 20);
+      const compressedData = buffer.subarray(
+        dataOffset,
+        dataOffset + compressedSize,
+      );
+      return buffer.readUInt16LE(entryOffset + 10) === 0
+        ? compressedData.toString("utf8")
+        : inflateRawSync(compressedData).toString("utf8");
+    }
+    entryOffset = buffer.indexOf(
+      centralDirectorySignature,
+      entryOffset + 46 + fileNameLength + extraLength + commentLength,
+    );
+  }
+
+  throw new Error("DOCX document XML not found");
+}
 
 test("buildCopilotSpecMarkdown includes every Copilot Fusion section", () => {
   const markdown = buildCopilotSpecMarkdown(
@@ -218,6 +257,120 @@ test("validateContractReadiness rejects empty placeholders and missing brief det
     }),
     { ready: true, missingFields: [] },
   );
+});
+
+test("DOCX proposal is a branded editable ZIP with client, scope, and external-cost details", async () => {
+  const lead = {
+    session_id: "docx-session-123",
+    nombre: "Ana Gómez",
+    contacto: "ana@example.com",
+    proyecto: "Panel de ventas",
+    presupuesto_cop: "5000000 COP",
+    project_brief: {
+      resumen: "Centralizar el proceso comercial",
+      inversion_desarrollo_cop: "$3.200.000 COP",
+      modulos: ["Dashboard", "Ventas"],
+      flujos_clave: ["Registrar y consultar una venta"],
+      hallazgos_visuales: ["Navegación lateral observada"],
+      servicios_externos: {
+        incluidos: ["Dominio"],
+        por_cuenta_cliente: ["Hosting / servidor en la nube", "Consumo de APIs"],
+        costo_externo_estimado_cop: "$250.000 COP",
+        total_con_externos_cop: "$3.450.000 COP",
+      },
+    },
+  };
+  const fileStem = "2026-12-21_ana-gomez_1234";
+  const buffer = await buildProposalContractDocxBuffer(lead, fileStem);
+
+  assert.ok(Buffer.isBuffer(buffer));
+  assert.equal(buffer.subarray(0, 2).toString("ascii"), "PK");
+  const xml = readDocxDocumentXml(buffer);
+  for (const text of [
+    "NS&gt;",
+    "NAJAS SYSTEMS STUDIO",
+    "0B0C08",
+    "D4A24C",
+    "F5EEDB",
+    "Ana Gómez",
+    "ana@example.com",
+    "Bogotá, Colombia",
+    "Fecha en Bogotá:",
+    fileStem,
+    "Objeto y Alcance Personalizado",
+    "Centralizar el proceso comercial",
+    "Navegación lateral observada",
+    "Inversión y Esquema de Pago",
+    "$3.200.000 COP",
+    "Dominio",
+    "Hosting / servidor en la nube",
+    "Consumo de APIs",
+    "$250.000 COP",
+    "$3.450.000 COP",
+    "Propiedad Intelectual",
+    "Confidencialidad",
+    "30 días calendario",
+    "Firmas de Aceptación",
+  ]) {
+    assert.ok(xml.includes(text), `DOCX XML should include ${text}`);
+  }
+});
+
+test("DOCX export blocks an incomplete contract unless force is set", async () => {
+  const sessionId = "docx-session-incomplete";
+  const tempRoot = await mkdtemp(
+    path.join(tmpdir(), `najas-docx-blocked-${process.pid}-${Date.now()}-`),
+  );
+  const outputDir = path.join(tempRoot, "proposals");
+  const supabaseClient = {
+    from() {
+      return {
+        select() {
+          return this;
+        },
+        eq() {
+          return this;
+        },
+        order() {
+          return this;
+        },
+        limit() {
+          return this;
+        },
+        async maybeSingle() {
+          return {
+            data: {
+              session_id: sessionId,
+              nombre: "",
+              contacto: "ana@example.com",
+              proyecto: "Panel",
+              presupuesto_cop: "5000000 COP",
+              project_brief: {},
+            },
+            error: null,
+          };
+        },
+      };
+    },
+  };
+
+  try {
+    await assert.rejects(
+      exportProposalDocx(sessionId, { supabaseClient, outputDir }),
+      /Faltan campos para generar el contrato/,
+    );
+    assert.equal(existsSync(outputDir), false);
+
+    const { outputPath } = await exportProposalDocx(sessionId, {
+      force: true,
+      supabaseClient,
+      outputDir,
+    });
+    const buffer = await readFile(outputPath);
+    assert.equal(buffer.subarray(0, 2).toString("ascii"), "PK");
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true });
+  }
 });
 
 test("buildProposalHtml creates a branded proposal and escapes client input", () => {

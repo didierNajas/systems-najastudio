@@ -1,4 +1,18 @@
 import { createHash } from "node:crypto";
+import {
+  AlignmentType,
+  BorderStyle,
+  Document,
+  HeadingLevel,
+  Packer,
+  Paragraph,
+  ShadingType,
+  Table,
+  TableCell,
+  TableRow,
+  TextRun,
+  WidthType,
+} from "docx";
 
 function plainText(value, fallback = "Por confirmar") {
   if (value === null || value === undefined || value === "") {
@@ -494,4 +508,334 @@ export function buildProposalHtml(leadRow, fileStem = "Sin código") {
 
 export function buildProposalContractHtml(leadRow, fileStem) {
   return buildProposalHtml(leadRow, fileStem);
+}
+
+function contractText(value, fallback = "Por confirmar") {
+  if (value === null || value === undefined || value === "") {
+    return fallback;
+  }
+  if (typeof value === "object") {
+    return JSON.stringify(value);
+  }
+  return String(value).trim() || fallback;
+}
+
+function contractList(value) {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return value
+    .map((item) => contractText(item, ""))
+    .filter(Boolean);
+}
+
+function contractParagraph(text, options = {}) {
+  const { run = {}, ...paragraphOptions } = options;
+  return new Paragraph({
+    spacing: { after: 100 },
+    ...paragraphOptions,
+    children: [
+      new TextRun({
+        text: contractText(text),
+        font: "Aptos",
+        ...run,
+      }),
+    ],
+  });
+}
+
+function contractHeading(text, level = HeadingLevel.HEADING_1) {
+  return new Paragraph({
+    heading: level,
+    spacing: { before: 240, after: 120 },
+    children: [
+      new TextRun({
+        text,
+        bold: true,
+        color: "D4A24C",
+        font: "Aptos Display",
+        size: level === HeadingLevel.HEADING_1 ? 30 : 24,
+      }),
+    ],
+  });
+}
+
+function contractBulletList(items) {
+  const values = contractList(items);
+  if (values.length === 0) {
+    return [contractParagraph("Por confirmar")];
+  }
+  return values.map(
+    (text) =>
+      new Paragraph({
+        text,
+        bullet: { indent: 360 },
+        spacing: { after: 80 },
+      }),
+  );
+}
+
+function contractCell(text, { fill, color, bold = false, width = 4680 } = {}) {
+  return new TableCell({
+    width: { size: width, type: WidthType.DXA },
+    ...(fill
+      ? { shading: { type: ShadingType.CLEAR, fill } }
+      : {}),
+    children: [
+      new Paragraph({
+        children: [
+          new TextRun({
+            text: contractText(text),
+            font: "Aptos",
+            color,
+            bold,
+          }),
+        ],
+      }),
+    ],
+  });
+}
+
+function contractTable(rows, columnWidths = [4680, 4680]) {
+  return new Table({
+    width: { size: 9360, type: WidthType.DXA },
+    columnWidths,
+    rows: rows.map(
+      (row) =>
+        new TableRow({
+          children: row.map((cell) =>
+            typeof cell === "string" ? contractCell(cell) : cell,
+          ),
+        }),
+    ),
+    borders: {
+      top: { style: BorderStyle.SINGLE, size: 4, color: "D4A24C" },
+      bottom: { style: BorderStyle.SINGLE, size: 4, color: "D4A24C" },
+      left: { style: BorderStyle.SINGLE, size: 4, color: "D4A24C" },
+      right: { style: BorderStyle.SINGLE, size: 4, color: "D4A24C" },
+      insideHorizontal: {
+        style: BorderStyle.SINGLE,
+        size: 2,
+        color: "D8D2C4",
+      },
+      insideVertical: {
+        style: BorderStyle.SINGLE,
+        size: 2,
+        color: "D8D2C4",
+      },
+    },
+  });
+}
+
+function contractExternalText(values) {
+  const items = contractList(values);
+  return items.length > 0 ? items.join(", ") : "Ninguno";
+}
+
+export async function buildProposalContractDocxBuffer(leadRow, fileStem) {
+  const lead = leadRow ?? {};
+  const brief = lead.project_brief ?? {};
+  const externalServices = brief.servicios_externos ?? {};
+  const includedServices = contractList(externalServices.incluidos);
+  const clientServices = contractList(externalServices.por_cuenta_cliente);
+  const developmentCost = contractText(brief.inversion_desarrollo_cop);
+  const externalCost = contractText(
+    externalServices.costo_externo_estimado_cop,
+    "No especificado",
+  );
+  const estimatedTotal = contractText(
+    externalServices.total_con_externos_cop,
+  );
+  const clientName = contractText(lead.nombre);
+  const contact = contractText(lead.contacto);
+  const projectName = contractText(lead.proyecto);
+  const proposalDate = formatBogotaDate(new Date());
+  const borderlessDarkCell = (children, width) =>
+    new TableCell({
+      width: { size: width, type: WidthType.DXA },
+      shading: { type: ShadingType.CLEAR, fill: "0B0C08" },
+      children,
+    });
+
+  const children = [
+    new Table({
+      width: { size: 9360, type: WidthType.DXA },
+      columnWidths: [2600, 6760],
+      rows: [
+        new TableRow({
+          children: [
+            borderlessDarkCell(
+              [
+                new Paragraph({
+                  children: [
+                    new TextRun({
+                      text: "NS>",
+                      bold: true,
+                      color: "D4A24C",
+                      font: "Aptos Display",
+                      size: 42,
+                    }),
+                  ],
+                }),
+              ],
+              2600,
+            ),
+            borderlessDarkCell(
+              [
+                new Paragraph({
+                  alignment: AlignmentType.RIGHT,
+                  children: [
+                    new TextRun({
+                      text: "NAJAS SYSTEMS STUDIO",
+                      bold: true,
+                      color: "F5EEDB",
+                      font: "Aptos Display",
+                      size: 30,
+                    }),
+                  ],
+                }),
+              ],
+              6760,
+            ),
+          ],
+        }),
+      ],
+      borders: {
+        top: { style: BorderStyle.NIL, size: 0, color: "0B0C08" },
+        bottom: { style: BorderStyle.NIL, size: 0, color: "0B0C08" },
+        left: { style: BorderStyle.NIL, size: 0, color: "0B0C08" },
+        right: { style: BorderStyle.NIL, size: 0, color: "0B0C08" },
+        insideHorizontal: {
+          style: BorderStyle.NIL,
+          size: 0,
+          color: "0B0C08",
+        },
+        insideVertical: {
+          style: BorderStyle.NIL,
+          size: 0,
+          color: "0B0C08",
+        },
+      },
+    }),
+    contractParagraph(
+      "Bogotá, Colombia · Desarrollo de Software a Medida",
+      { alignment: AlignmentType.CENTER },
+    ),
+    contractParagraph(`Código único: ${fileStem}`, {
+      alignment: AlignmentType.CENTER,
+    }),
+    contractParagraph(`Fecha en Bogotá: ${proposalDate}`, {
+      alignment: AlignmentType.CENTER,
+    }),
+    contractHeading("Contrato de Prestación de Servicios y Propuesta Formal"),
+    contractHeading("Identificación de las Partes", HeadingLevel.HEADING_2),
+    contractTable([
+      ["Parte", "Identificación"],
+      ["Prestador", "Najas Systems Studio · Bogotá, Colombia"],
+      ["Cliente", clientName],
+      ["Contacto del cliente", contact],
+      ["Proyecto", projectName],
+    ]),
+    contractHeading("Objeto y Alcance Personalizado", HeadingLevel.HEADING_2),
+    contractParagraph(brief.resumen),
+    contractHeading("Módulos", HeadingLevel.HEADING_3),
+    ...contractBulletList(brief.modulos),
+    contractHeading("Flujos clave", HeadingLevel.HEADING_3),
+    ...contractBulletList(brief.flujos_clave),
+  ];
+
+  const visualFindings = contractList(brief.hallazgos_visuales);
+  if (visualFindings.length > 0) {
+    children.push(
+      contractHeading("Hallazgos visuales", HeadingLevel.HEADING_3),
+      ...contractBulletList(visualFindings),
+    );
+  }
+
+  children.push(
+    contractHeading(
+      "Inversión y Esquema de Pago (50% / 50%)",
+      HeadingLevel.HEADING_2,
+    ),
+    contractTable([
+      ["Concepto", "Valor estimado en COP"],
+      ["Tarifa de desarrollo", developmentCost],
+      [
+        "Servicios externos incluidos en la cotización",
+        includedServices.length > 0
+          ? `${includedServices.join(", ")} · ${externalCost}`
+          : "Ninguno",
+      ],
+      [
+        "Total estimado en COP",
+        estimatedTotal,
+      ],
+      [
+        "Hito 1: 50% Anticipo (Inicio y Demo Funcional)",
+        "Anticipo del 50% del total estimado para iniciar el proyecto y construir la demo funcional.",
+      ],
+      [
+        "Hito 2: 50% Contra Entrega Final",
+        "50% restante del total estimado contra entrega final.",
+      ],
+    ]),
+    contractParagraph(
+      "Medios de pago en Colombia: transferencia bancaria, Nequi, Daviplata, Bre-B y PSE.",
+    ),
+    contractHeading("Servicios Externos", HeadingLevel.HEADING_2),
+    contractParagraph(
+      `Incluidos en la cotización: ${contractExternalText(includedServices)}. Estimado externo informado: ${externalCost}.`,
+    ),
+    contractParagraph(
+      `Por cuenta del cliente: ${contractExternalText(clientServices)}. El cliente los contratará y pagará directamente a los proveedores correspondientes.`,
+    ),
+    contractParagraph(
+      "Cualquier servicio externo no identificado expresamente como incluido queda por cuenta del cliente y requiere confirmación de su costo antes de contratarlo.",
+    ),
+    contractHeading("Propiedad Intelectual", HeadingLevel.HEADING_2),
+    contractParagraph(
+      "La propiedad intelectual patrimonial de los entregables desarrollados específicamente para este proyecto se cederá al cliente una vez se complete el 100% del pago. Los materiales y herramientas preexistentes de cada parte conservan su titularidad.",
+    ),
+    contractHeading("Confidencialidad", HeadingLevel.HEADING_2),
+    contractParagraph(
+      "Las partes mantendrán reservada la información no pública recibida para ejecutar el proyecto y la usarán únicamente para ese fin, salvo autorización escrita o deber legal aplicable.",
+    ),
+    contractHeading("Garantía y Soporte Correctivo", HeadingLevel.HEADING_2),
+    contractParagraph(
+      "Se incluyen 30 días calendario de soporte correctivo para bugs reproducibles atribuibles al desarrollo entregado y dentro del alcance aprobado. Los cambios de alcance y nuevas funcionalidades se cotizan por separado.",
+    ),
+    contractHeading("Firmas de Aceptación", HeadingLevel.HEADING_2),
+    contractTable([
+      ["Por Najas Systems Studio", "Por el cliente"],
+      ["Nombre: __________________________", `Nombre: ${clientName}`],
+      ["Firma: ____________________________", "Firma: ____________________________"],
+      ["Fecha: ____________________________", "Fecha: ____________________________"],
+    ]),
+  );
+
+  const document = new Document({
+    creator: "Najas Systems Studio",
+    title: `Contrato de desarrollo de software - ${projectName}`,
+    subject: `Propuesta personalizada ${fileStem}`,
+    styles: {
+      default: {
+        document: {
+          run: { font: "Aptos", size: 22, color: "0B0C08" },
+          paragraph: { spacing: { after: 100 } },
+        },
+      },
+    },
+    sections: [
+      {
+        properties: {
+          page: {
+            margin: { top: 720, right: 850, bottom: 720, left: 850 },
+          },
+        },
+        children,
+      },
+    ],
+  });
+
+  return Packer.toBuffer(document);
 }

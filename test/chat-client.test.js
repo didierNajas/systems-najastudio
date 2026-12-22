@@ -299,7 +299,7 @@ test("chat sends the API contract, renders safely, and shows a saved lead only f
           fetchCount === 1
             ? '<b>Hola</b>\nLEAD_DATA: {"contacto":"privado"}'
             : "Respuesta normal",
-        leadSaved: fetchCount === 1,
+        leadSaved: fetchCount === 2,
       }),
     };
   };
@@ -322,9 +322,14 @@ test("chat sends the API contract, renders safely, and shows a saved lead only f
   });
   assert.match(windowRef.storage.value, /^web-/);
   assert.equal(elements["chat-send"].disabled, false);
-  assert.equal(elements["lead-notice"].hidden, false);
+  assert.equal(elements["lead-notice"].hidden, true);
   assert.equal(elements["chat-messages"].children[1].textContent, "<b>Hola</b>");
   assert.equal(elements["chat-messages"].children[1].innerHTML, undefined);
+
+  elements["chat-input"].value = "Confirmo el resumen";
+  elements["chat-form"].trigger("submit", { preventDefault() {} });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(elements["lead-notice"].hidden, false);
 
   elements["new-conversation"].trigger("click");
   assert.equal(elements["chat-messages"].children.length, 1);

@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 function plainText(value, fallback = "Por confirmar") {
   if (value === null || value === undefined || value === "") {
     return fallback;
@@ -30,6 +32,80 @@ function escapeHtml(value) {
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;")
     .replaceAll("'", "&#39;");
+}
+
+function formatBogotaDate(value) {
+  const dateParts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Bogota",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(value);
+  const parts = Object.fromEntries(
+    dateParts.map(({ type, value: partValue }) => [type, partValue]),
+  );
+  return `${parts.year}-${parts.month}-${parts.day}`;
+}
+
+function isRealValue(value) {
+  if (typeof value === "number") {
+    return Number.isFinite(value);
+  }
+  if (typeof value !== "string") {
+    return false;
+  }
+  const normalized = value.trim().toLocaleLowerCase("es-CO");
+  return normalized !== "" &&
+    normalized !== "por confirmar" &&
+    normalized !== "no especificado";
+}
+
+export function buildClientFileStem(leadRow, now = new Date()) {
+  const lead = leadRow ?? {};
+  const slug = String(lead.nombre ?? "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 28)
+    .replace(/-+$/g, "") || "cliente";
+  const identity = lead.session_id || lead.id || lead.contacto || "";
+  const code = createHash("sha256")
+    .update(String(identity))
+    .digest("hex")
+    .slice(0, 4)
+    .toUpperCase();
+
+  return `${formatBogotaDate(now)}_${slug}_${code}`;
+}
+
+export function validateContractReadiness(leadRow) {
+  const lead = leadRow ?? {};
+  const brief = lead.project_brief ?? {};
+  const missingFields = [];
+
+  for (const field of ["nombre", "contacto", "proyecto", "presupuesto_cop"]) {
+    if (!isRealValue(lead[field])) {
+      missingFields.push(field);
+    }
+  }
+  if (!isRealValue(brief.resumen)) {
+    missingFields.push("project_brief.resumen");
+  }
+  for (const field of ["modulos", "flujos_clave"]) {
+    if (
+      !Array.isArray(brief[field]) ||
+      !brief[field].some((item) => isRealValue(item))
+    ) {
+      missingFields.push(`project_brief.${field}`);
+    }
+  }
+  if (!isRealValue(brief.plan_demo_50_porciento)) {
+    missingFields.push("project_brief.plan_demo_50_porciento");
+  }
+
+  return { ready: missingFields.length === 0, missingFields };
 }
 
 function htmlList(values) {
@@ -133,11 +209,11 @@ export function buildCopilotSpecMarkdown(leadRow, messages) {
   const plan_demo_50_porciento = [
     "**Cerrar el alcance de la demo:** confirmar con el cliente el flujo principal, los modulos incluidos y sus criterios de aceptacion; registrar por escrito cualquier exclusion o dato pendiente antes de desarrollar.",
     "**Preparar el MVP:** crear la estructura minima del proyecto, configurar el entorno sin incluir secretos en el codigo y validar las dependencias e integraciones acordadas.",
-    "**Construir el recorrido principal:** implementar primero la interfaz y las reglas necesarias para completar de punta a punta el flujo acordado, usando datos de prueba cuando un servicio externo no este habilitado.",
-    "**Verificar la demo:** agregar y ejecutar pruebas del recorrido principal, revisar errores y validar con el cliente los criterios de aceptacion y los limites del MVP.",
-    "**Presentar el Hito 1:** desplegar o preparar una demo funcional en un entorno acordado y mostrar el recorrido al cliente. El anticipo del **50%** cubre el inicio del trabajo; la aprobacion de esta demo habilita el avance al cierre.",
-    "**Completar el Hito 2:** atender los ajustes acordados que permanezcan dentro del alcance, endurecer validaciones y pruebas, preparar la documentacion y desplegar la entrega final en la infraestructura del cliente.",
-    "**Cerrar y cobrar el saldo:** entregar codigo fuente e instrucciones, demostrar los criterios finales y solicitar el **50% restante** contra la entrega final y el despliegue acordados.",
+    "**Construir el recorrido principal:** implementar la interfaz, las reglas de negocio, persistencia e integraciones acordadas para completar de punta a punta el flujo priorizado; usar datos de prueba si un servicio externo no esta habilitado.",
+    "**Verificar la demo:** agregar y ejecutar pruebas del recorrido principal, revisar errores y comprobar cada criterio de aceptacion del Hito 1.",
+    "**Presentar el Hito 1 Demo 50%:** preparar una version funcional en el entorno acordado, demostrar el recorrido principal y registrar observaciones del cliente como cambios o tareas dentro del alcance.",
+    "**Completar el Hito 2 Entrega Final 50%:** resolver los ajustes acordados, completar validaciones y pruebas, preparar la documentacion tecnica y desplegar la version final en el entorno definido.",
+    "**Validar la entrega:** demostrar los criterios de aceptacion finales, entregar codigo fuente e instrucciones y registrar cualquier pendiente o exclusion identificada.",
   ];
 
   return `# Especificacion de proyecto
@@ -213,7 +289,7 @@ Propuesta inicial, sujeta al alcance funcional y a las entidades listadas en el 
 5. Las pruebas automatizadas definidas para la entrega pasan en CI o en el comando documentado del repositorio.
 6. El cliente valida la interfaz, el alcance y las exclusiones antes de aprobar la entrega.
 
-## Flujo de trabajo para el desarrollador (Hito 1 Demo 50% -> Hito 2 Cierre 50%)
+## Flujo de trabajo (Hito 1 Demo 50% -> Hito 2 Entrega Final 50%)
 
 ${plan_demo_50_porciento.map((step, index) => `${index + 1}. ${step}`).join("\n")}
 
@@ -226,78 +302,20 @@ ${plan_demo_50_porciento.map((step, index) => `${index + 1}. ${step}`).join("\n"
 - Que plataforma de despliegue, volumen esperado y requisitos de respaldo aplican?
 - Que presupuesto, fecha objetivo y entregables se aprobaran formalmente?
 
-## Prompt para Copilot Agent
+## Prompt ejecutable para Copilot Fusion
 
 \`\`\`text
-Actua como Copilot Fusion / Agent y usa este documento como especificacion de trabajo. Lee primero el repositorio y sus instrucciones; resume la arquitectura, estructura de carpetas, convenciones y pruebas existentes antes de proponer cambios. Implementa unicamente el MVP y los criterios confirmados; identifica como preguntas cualquier dato "Por confirmar" y no inventes decisiones de negocio.
+Actua como Copilot Fusion y usa este documento como especificacion de trabajo. Lee primero el repositorio y sus instrucciones; resume la arquitectura, estructura de carpetas, convenciones y pruebas existentes antes de proponer cambios. Implementa unicamente los modulos, flujos y criterios confirmados; identifica como preguntas cualquier dato "Por confirmar" y no inventes decisiones de negocio.
 
 Organiza el trabajo en cambios pequenos que respeten la estructura existente: separa responsabilidades entre interfaz, logica de negocio, persistencia e integraciones siguiendo los patrones ya presentes, sin crear capas o dependencias innecesarias. Valida entradas en los limites del sistema, controla errores de forma explicita y protege credenciales, datos personales y archivos. No guardes secretos ni contenido base64 en codigo, logs o documentacion.
 
 Agrega pruebas unitarias para reglas y validaciones y pruebas de integracion para flujos, persistencia e integraciones acordadas. Verifica criterios de aceptacion con casos validos y casos invalidos, ejecuta las pruebas y comprobaciones relevantes del repositorio, y reporta archivos cambiados, comandos ejecutados, resultados y dudas pendientes. No declares terminado un requisito que no tenga una verificacion correspondiente.
 \`\`\`
 
-## Alcance y exclusiones comerciales
-
-### Alcance inicial del MVP
-
-- Entender y documentar los flujos principales de **${escapeInline(projectName)}**.
-- Definir una primera entrega funcional con interfaz, reglas de negocio, persistencia y pruebas acordadas con el cliente.
-- Delimitar integraciones, roles y datos despues de resolver las dudas abiertas.
-
-### Exclusiones expresas
-
-- El dominio, hosting, servidores en la nube e infraestructura son por cuenta del cliente.
-- El consumo de APIs de inteligencia artificial y otros servicios de terceros es por cuenta del cliente.
-- Funcionalidades, integraciones o soporte que no esten expresamente incluidos en el alcance aprobado.
-
-## Borrador de propuesta formal y contrato de servicios
-
-**Lugar:** Bogota, Colombia.
-**Partes:** prestador de servicios y cliente identificados en la aprobacion comercial.
-**Estado:** borrador de referencia sujeto a revision y aprobacion expresa de ambas partes; no sustituye la asesoria juridica.
-
-### 1. Objeto y alcance del MVP
-
-El prestador implementara un MVP de **${escapeInline(projectName)}**, limitado a los modulos, flujos, integraciones y criterios de aceptacion descritos en este documento y aprobados por escrito. Los cambios de alcance requieren estimacion y aprobacion separadas.
-
-### 2. Entregables
-
-- Especificacion funcional y tecnica del alcance aprobado.
-- MVP funcional con los modulos, flujos e integraciones aprobados.
-- Codigo fuente de lo desarrollado y guia basica de configuracion y uso.
-- Pruebas acordadas y entrega de resultados de validacion.
-
-### 3. Plazo de referencia
-
-Plazo estimado de **4 a 8 semanas calendario** desde la aprobacion del alcance, el pago del anticipo y la entrega de accesos e insumos necesarios. El cronograma definitivo se acuerda por escrito y puede ajustarse por cambios de alcance o demoras atribuibles a terceros o al cliente.
-
-### 4. Inversion y forma de pago
-
-**Inversion de referencia:** ${budget}. El valor final, impuestos aplicables y vigencia de la oferta deben confirmarse en la propuesta aprobada.
-
-- **50% de anticipo** para iniciar el trabajo.
-- **50% contra entrega** del MVP acordado.
-- Medios de pago: transferencia bancaria, Nequi, Daviplata, Bre-B y PSE.
-
-### 5. Exclusiones y costos a cargo del cliente
-
-No estan incluidos en la inversion y seran pagados directamente por el cliente: dominio, hosting, servidores en la nube, consumo de APIs de IA, licencias y servicios de terceros. Tampoco se incluyen cambios de alcance ni desarrollos no descritos y aprobados por escrito.
-
-### 6. Propiedad intelectual
-
-La cesion al cliente de la propiedad intelectual y los derechos patrimoniales sobre los entregables desarrollados especificamente para el proyecto queda condicionada al pago total, incluido el pago final. Las herramientas, componentes y materiales preexistentes de cada parte conservan su titularidad.
-
-### 7. Confidencialidad
-
-Las partes acuerdan confidencialidad y mantendran reservada la informacion no publica recibida para ejecutar el proyecto; la usaran unicamente para ese fin, salvo autorizacion escrita o deber legal aplicable.
-
-### 8. Soporte correctivo
-
-Se incluyen **30 dias calendario** de soporte correctivo contados desde la entrega para corregir bugs reproducibles atribuibles a lo entregado y dentro del alcance aprobado. Nuevas funcionalidades, cambios solicitados y fallas de servicios de terceros se cotizaran por separado.
 `;
 }
 
-export function buildProposalHtml(leadRow) {
+export function buildProposalHtml(leadRow, fileStem = "Sin código") {
   const lead = leadRow ?? {};
   const brief = lead.project_brief ?? {};
   const projectName = escapeHtml(lead.proyecto);
@@ -305,13 +323,15 @@ export function buildProposalHtml(leadRow) {
   const contact = escapeHtml(lead.contacto);
   const summary = escapeHtml(brief.resumen);
   const investment = escapeHtml(formatCop(lead.presupuesto_cop));
+  const proposalDate = formatBogotaDate(new Date());
+  const safeFileStem = escapeHtml(fileStem);
 
   return `<!doctype html>
 <html lang="es">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Propuesta de desarrollo - ${projectName}</title>
+  <title>Contrato de Prestación de Servicios de Desarrollo de Software y Propuesta Formal</title>
   <style>
     @page { size: A4; margin: 15mm; background: #000000; }
     :root { color-scheme: dark; }
@@ -369,18 +389,21 @@ export function buildProposalHtml(leadRow) {
 <body>
   <header>
     <svg class="brand" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 104 48" role="img" aria-label="Najas Systems Studio">
-      <text x="2" y="36" fill="#F5EEDB" font-family="Arial, Helvetica, sans-serif" font-size="32" font-weight="700">NS&gt;</text>
+      <text x="2" y="36" fill="#D4A24C" font-family="Arial, Helvetica, sans-serif" font-size="32" font-weight="700">NS&gt;</text>
       <circle cx="91" cy="32" r="4" fill="#F5EEDB"/>
     </svg>
     <div class="studio">
       <strong>Najas Systems Studio</strong>
       <span>Bogotá, Colombia</span>
+      <span>Código único: ${safeFileStem}</span>
+      <span>Fecha: ${proposalDate}</span>
     </div>
   </header>
   <main>
     <section class="intro">
-      <p class="eyebrow">Propuesta comercial y contrato de desarrollo</p>
-      <h1>${projectName}</h1>
+      <p class="eyebrow">Contrato de Prestación de Servicios de Desarrollo de Software y Propuesta Formal</p>
+      <h1>Contrato de Prestación de Servicios de Desarrollo de Software y Propuesta Formal</h1>
+      <h2>${projectName}</h2>
       <p>Propuesta de desarrollo de MVP preparada para revisión y aprobación de las partes.</p>
     </section>
 
@@ -435,16 +458,40 @@ export function buildProposalHtml(leadRow) {
 
     <section class="card" aria-labelledby="terms-heading">
       <h2 id="terms-heading">Condiciones del servicio</h2>
-      <h3>Propiedad intelectual</h3>
+      <h3>Propiedad intelectual y derechos patrimoniales</h3>
       <p>La cesión de los derechos patrimoniales sobre los entregables desarrollados específicamente para el proyecto se hará efectiva una vez recibido el pago total de la inversión. Los materiales y herramientas preexistentes de cada parte conservan su titularidad.</p>
+      <h3>Confidencialidad</h3>
+      <p>Las partes mantendrán reservada la información no pública recibida para ejecutar el proyecto y la usarán únicamente para ese fin, salvo autorización escrita o deber legal aplicable.</p>
       <h3>Soporte correctivo</h3>
       <p>Se incluyen 30 días calendario de soporte desde la entrega para corregir bugs reproducibles atribuibles a los entregables y dentro del alcance aprobado. Nuevas funcionalidades y fallas de servicios de terceros se cotizan por separado.</p>
       <h3>Aprobación</h3>
       <p>Este documento es una propuesta comercial y contrato de referencia sujeto a aprobación expresa de ambas partes. Cualquier cambio de alcance, plazo o valor debe acordarse por escrito.</p>
     </section>
 
+    <section class="card" aria-labelledby="signatures-heading">
+      <h2 id="signatures-heading">Firmas</h2>
+      <div class="milestone-grid">
+        <div class="milestone">
+          <p>Por Najas Systems Studio</p>
+          <p>Nombre: ______________________________</p>
+          <p>Firma: ________________________________</p>
+          <p>Fecha: ________________________________</p>
+        </div>
+        <div class="milestone">
+          <p>Por el cliente: ${clientName}</p>
+          <p>Firma: ________________________________</p>
+          <p>Identificación: ________________________</p>
+          <p>Fecha: ________________________________</p>
+        </div>
+      </div>
+    </section>
+
     <footer>Najas Systems Studio · Bogotá, Colombia</footer>
   </main>
 </body>
 </html>`;
+}
+
+export function buildProposalContractHtml(leadRow, fileStem) {
+  return buildProposalHtml(leadRow, fileStem);
 }

@@ -8,7 +8,10 @@ import cors from "cors";
 import { rateLimit } from "express-rate-limit";
 import { z } from "zod";
 import { createClient } from "@supabase/supabase-js";
-import { buildCopilotSpecMarkdown } from "./spec-utils.js";
+import {
+  buildClientFileStem,
+  buildCopilotSpecMarkdown,
+} from "./spec-utils.js";
 import {
   extractLeadData,
   extractProjectBrief,
@@ -364,6 +367,7 @@ app.post("/api/webhooks/lead-created", async (req, res) => {
       .json({ error: "Notificaciones no configuradas" });
   }
 
+  const statusFields = [];
   const fields = [
     ["Nombre", lead?.nombre],
     ["Contacto", lead?.contacto],
@@ -374,6 +378,27 @@ app.post("/api/webhooks/lead-created", async (req, res) => {
     ["UTM campaign", lead?.utm_campaign],
     ["Session ID", lead?.session_id],
   ];
+  const projectBrief = lead?.project_brief ?? {};
+  if (projectBrief.estado_levantamiento === "completo") {
+    const proposalCommand = lead?.session_id
+      ? `npm run proposal:pdf -- ${lead.session_id}`
+      : "npm run proposal:pdf -- <session_id>";
+    statusFields.push([
+      "Levantamiento",
+      `Completo; listo para ${proposalCommand}`,
+    ]);
+  } else {
+    const pendingPoints = Array.isArray(projectBrief.puntos_pendientes)
+      ? projectBrief.puntos_pendientes
+      : [];
+    statusFields.push(["Levantamiento", "En progreso"]);
+    statusFields.push([
+      "Puntos pendientes",
+      pendingPoints.length > 0
+        ? pendingPoints.join(", ")
+        : "No especificados",
+    ]);
+  }
   if (lead?.session_id !== undefined && lead.session_id !== null) {
     fields.push([
       "Comando de exportación",
@@ -398,6 +423,9 @@ app.post("/api/webhooks/lead-created", async (req, res) => {
   }
   const text = [
     "Nuevo prospecto",
+    ...statusFields.map(
+      ([label, value]) => `${label}: ${String(value).replace(/\s+/g, " ").trim()}`,
+    ),
     ...fields.map(
       ([label, value]) =>
         `${label}: ${String(
@@ -417,10 +445,7 @@ app.post("/api/webhooks/lead-created", async (req, res) => {
 
   const messages = await getLeadChatMessages(lead?.session_id);
   const specMarkdown = buildCopilotSpecMarkdown(lead, messages);
-  const safeSessionId =
-    String(lead?.session_id ?? "unknown")
-      .replace(/[^A-Za-z0-9_-]/g, "_")
-      .slice(0, 100) || "unknown";
+  const fileStem = buildClientFileStem(lead);
   const formData = new FormData();
   formData.append(
     "payload_json",
@@ -432,7 +457,7 @@ app.post("/api/webhooks/lead-created", async (req, res) => {
   formData.append(
     "files[0]",
     new Blob([specMarkdown], { type: "text/markdown; charset=utf-8" }),
-    `spec-${safeSessionId}.md`,
+    `${fileStem}_spec.md`,
   );
 
   const controller = new AbortController();

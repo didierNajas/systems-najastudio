@@ -2,7 +2,10 @@ import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createClient } from "@supabase/supabase-js";
-import { buildCopilotSpecMarkdown } from "./spec-utils.js";
+import {
+  buildClientFileStem,
+  buildCopilotSpecMarkdown,
+} from "./spec-utils.js";
 
 const rootDir = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -57,7 +60,12 @@ async function exportSpec(sessionId) {
   }
 
   const markdown = buildCopilotSpecMarkdown(lead, messages ?? []);
-  const relativePath = path.join("docs", "specs", `${sessionId}.md`);
+  const fileStem = buildClientFileStem(lead);
+  const relativePath = path.join(
+    "docs",
+    "specs",
+    `${fileStem}_spec.md`,
+  );
   const outputPath = path.join(rootDir, relativePath);
   try {
     await mkdir(path.dirname(outputPath), { recursive: true });

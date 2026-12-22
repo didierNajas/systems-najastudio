@@ -13,6 +13,7 @@ import {
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { buildClientFileStem } from "../src/spec-utils.js";
 
 const rootDir = fileURLToPath(new URL("../", import.meta.url));
 
@@ -182,6 +183,8 @@ test("lead-created webhook authenticates requests and notifies Discord", async (
           attachments_count: 2,
           project_brief: {
             resumen: "Tienda de productos artesanales",
+            estado_levantamiento: "completo",
+            puntos_pendientes: [],
             tipo_servicio: "E-commerce",
             stack_sugerido: ["Node.js", "PostgreSQL"],
             modulos: ["Catálogo", "Pagos"],
@@ -208,11 +211,18 @@ test("lead-created webhook authenticates requests and notifies Discord", async (
   const discordPayload = JSON.parse(discordForm.get("payload_json"));
   const specFile = discordForm.get("files[0]");
   assert.ok(specFile instanceof Blob);
-  assert.equal(specFile.name, "spec-session-123.md");
+  assert.equal(
+    specFile.name,
+    `${buildClientFileStem({ nombre: "Ana", session_id: "session-123" })}_spec.md`,
+  );
   assert.equal(specFile.type, "text/markdown; charset=utf-8");
   const specMarkdown = await specFile.text();
   assert.match(specMarkdown, /Necesito gestionar mis ventas/);
-  assert.match(specMarkdown, /Borrador de propuesta formal y contrato de servicios/);
+  assert.match(
+    discordPayload.content,
+    /Levantamiento: Completo; listo para npm run proposal:pdf -- session-123/,
+  );
+  assert.doesNotMatch(specMarkdown, /Borrador de propuesta formal y contrato/);
   assert.equal(discordPayload.allowed_mentions.parse.length, 0);
   assert.ok(discordPayload.content.length <= 1900);
   assert.doesNotMatch(
@@ -280,7 +290,11 @@ test("lead-created webhook authenticates requests and notifies Discord", async (
         type: "UPDATE",
         record: {
           session_id: "session-123",
-          project_brief: { resumen: "Brief actualizado" },
+          project_brief: {
+            resumen: "Brief actualizado",
+            estado_levantamiento: "en_progreso",
+            puntos_pendientes: ["Confirmar fecha objetivo"],
+          },
         },
         old_record: {
           session_id: "session-123",
@@ -291,6 +305,12 @@ test("lead-created webhook authenticates requests and notifies Discord", async (
   );
   assert.equal(updateWithBriefChangesResponse.status, 200);
   assert.equal(discordRequests.length, 2);
+  assert.match(
+    JSON.parse(
+      discordRequests[1].options.body.get("payload_json"),
+    ).content,
+    /Puntos pendientes: Confirmar fecha objetivo/,
+  );
   assert.match(
     await discordRequests[1].options.body.get("files[0]").text(),
     /Brief actualizado/,
@@ -332,7 +352,13 @@ test("lead-created webhook authenticates requests and notifies Discord", async (
   assert.equal(failedMessageQueryResponse.status, 200);
   assert.equal(discordRequests.length, 4);
   const failedQueryForm = discordRequests[3].options.body;
-  assert.equal(failedQueryForm.get("files[0]").name, "spec-session_unsafe.md");
+  assert.equal(
+    failedQueryForm.get("files[0]").name,
+    `${buildClientFileStem({
+      session_id: "session/unsafe",
+      nombre: "Ana",
+    })}_spec.md`,
+  );
   assert.match(
     await failedQueryForm.get("files[0]").text(),
     /No hay mensajes de chat disponibles/,

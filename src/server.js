@@ -10,6 +10,7 @@ import { createClient } from "@supabase/supabase-js";
 import {
   buildClientFileStem,
   buildCopilotSpecMarkdown,
+  buildProposalContractDocxBuffer,
   validateContractReadiness,
 } from "./spec-utils.js";
 import {
@@ -448,6 +449,16 @@ app.post("/api/webhooks/lead-created", async (req, res) => {
   const messages = await getLeadChatMessages(record?.session_id);
   const specMarkdown = buildCopilotSpecMarkdown(record, messages);
   const fileStem = buildClientFileStem(record);
+  let contractDocxBuffer;
+  try {
+    contractDocxBuffer = await buildProposalContractDocxBuffer(record, fileStem);
+  } catch (error) {
+    console.error(
+      "Error generando contrato DOCX:",
+      error?.name || "docx_error",
+    );
+    return res.status(500).json({ error: "Error generando contrato DOCX" });
+  }
   const formData = new FormData();
   formData.append(
     "payload_json",
@@ -460,6 +471,13 @@ app.post("/api/webhooks/lead-created", async (req, res) => {
     "files[0]",
     new Blob([specMarkdown], { type: "text/markdown; charset=utf-8" }),
     `${fileStem}_spec.md`,
+  );
+  formData.append(
+    "files[1]",
+    new Blob([contractDocxBuffer], {
+      type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    }),
+    `${fileStem}_contrato.docx`,
   );
 
   const controller = new AbortController();

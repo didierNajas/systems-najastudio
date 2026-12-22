@@ -31,11 +31,12 @@ class FakeElement {
     this.ownerDocument = ownerDocument;
     this.listeners = new Map();
     this.children = [];
+    this.childNodes = [];
     this.dataset = {};
     this.hidden = false;
     this.disabled = false;
     this.value = "";
-    this.textContent = "";
+    this._textContent = "";
     this.scrollHeight = 0;
     this.files = [];
   }
@@ -50,10 +51,25 @@ class FakeElement {
 
   append(...elements) {
     this.children.push(...elements);
+    this.childNodes.push(...elements);
   }
 
   replaceChildren(...elements) {
     this.children = elements;
+    this.childNodes = [...elements];
+    this._textContent = "";
+  }
+
+  get textContent() {
+    return this.childNodes.length > 0
+      ? this.childNodes.map((child) => child.textContent ?? "").join("")
+      : this._textContent;
+  }
+
+  set textContent(value) {
+    this._textContent = String(value ?? "");
+    this.children = [];
+    this.childNodes = [];
   }
 
   setAttribute(name, value) {
@@ -73,7 +89,12 @@ function createChatDom() {
   quickQuestions[0].dataset.quickQuestion = "¿Cuánto cuesta una web?";
   const openChatButtons = [new FakeElement(null)];
   const documentRef = {
-    createElement: () => new FakeElement(documentRef),
+    createElement(tagName) {
+      const element = new FakeElement(documentRef);
+      element.tagName = tagName;
+      return element;
+    },
+    createTextNode: (text) => ({ textContent: String(text) }),
     getElementById(id) {
       return elements[id];
     },
@@ -176,7 +197,12 @@ test("chat session IDs are prefixed, persisted, reused, and replaceable", async 
 test("chat messages render as text and LEAD_DATA lines are removed", async () => {
   const { appendChatMessage, sanitizeReply } = await loadClient();
   const documentRef = {
-    createElement: (tagName) => ({ tagName, className: "", textContent: "" }),
+    createElement(tagName) {
+      const element = new FakeElement(documentRef);
+      element.tagName = tagName;
+      return element;
+    },
+    createTextNode: (text) => ({ textContent: String(text) }),
   };
   const messageList = {
     ownerDocument: documentRef,
@@ -195,6 +221,22 @@ test("chat messages render as text and LEAD_DATA lines are removed", async () =>
     sanitizeReply("Respuesta visible\nLEAD_DATA: {\"contacto\":\"privado\"}\nSiguiente línea"),
     "Respuesta visible\nSiguiente línea",
   );
+
+  const formattedMessage = appendChatMessage(
+    messageList,
+    "## **Resumen ejecutivo**\n**Inversión:** $950.000 COP",
+    "assistant",
+  );
+  assert.doesNotMatch(formattedMessage.textContent, /\*\*/);
+  assert.equal(
+    formattedMessage.children[0].textContent,
+    "Resumen ejecutivo",
+  );
+  assert.equal(formattedMessage.children[0].tagName, "h4");
+  assert.equal(formattedMessage.children[0].children[0].tagName, "strong");
+  assert.match(formattedMessage.children[0].className, /chat-message-heading/);
+  assert.equal(formattedMessage.children[2].children[0].tagName, "strong");
+  assert.equal(formattedMessage.children[2].children[0].textContent, "Inversión:");
 });
 
 test("chat request errors have clear Spanish messages", async () => {

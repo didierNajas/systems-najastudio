@@ -290,12 +290,26 @@ test("lead-created webhook authenticates requests and notifies Discord", async (
   assert.match(supabaseRequests[0].url, /session_id=eq\.session-123/);
   const discordPayload = JSON.parse(discordForm.get("payload_json"));
   const specFile = discordForm.get("files[0]");
+  const contractFile = discordForm.get("files[1]");
   assert.ok(specFile instanceof Blob);
+  assert.ok(contractFile instanceof Blob);
   assert.equal(
     specFile.name,
     `${buildClientFileStem({ nombre: "Ana", session_id: "session-123" })}_spec.md`,
   );
   assert.equal(specFile.type, "text/markdown; charset=utf-8");
+  assert.equal(
+    contractFile.name,
+    `${buildClientFileStem({ nombre: "Ana", session_id: "session-123" })}_contrato.docx`,
+  );
+  assert.equal(
+    contractFile.type,
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  );
+  assert.equal(
+    Buffer.from(await contractFile.arrayBuffer()).subarray(0, 2).toString("ascii"),
+    "PK",
+  );
   const specMarkdown = await specFile.text();
   assert.match(specMarkdown, /Necesito gestionar mis ventas/);
   assert.match(

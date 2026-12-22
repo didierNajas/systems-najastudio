@@ -26,12 +26,70 @@ export function getSessionId(
 }
 
 export function appendChatMessage(messageList, text, role) {
-  const message = messageList.ownerDocument.createElement("p");
+  const documentRef = messageList.ownerDocument;
+  const message = documentRef.createElement(
+    role === "assistant" ? "div" : "p",
+  );
   message.className = `chat-message chat-message--${role}`;
-  message.textContent = String(text ?? "");
+  if (role === "assistant") {
+    appendFormattedAssistantReply(message, String(text ?? ""), documentRef);
+  } else {
+    message.textContent = String(text ?? "");
+  }
   messageList.append(message);
   messageList.scrollTop = messageList.scrollHeight;
   return message;
+}
+
+function appendInlineReplyText(parent, text, documentRef) {
+  const boldPattern = /\*\*(.+?)\*\*/g;
+  let position = 0;
+
+  for (const match of text.matchAll(boldPattern)) {
+    if (match.index > position) {
+      parent.append(
+        documentRef.createTextNode(
+          text.slice(position, match.index).replaceAll("**", ""),
+        ),
+      );
+    }
+    const emphasis = documentRef.createElement("strong");
+    emphasis.textContent = match[1];
+    parent.append(emphasis);
+    position = match.index + match[0].length;
+  }
+
+  if (position < text.length) {
+    parent.append(
+      documentRef.createTextNode(
+        text.slice(position).replaceAll("**", ""),
+      ),
+    );
+  }
+}
+
+function appendFormattedAssistantReply(message, text, documentRef) {
+  const lines = text.split(/\r?\n/);
+  lines.forEach((line, index) => {
+    if (index > 0) {
+      message.append(documentRef.createElement("br"));
+    }
+
+    const heading = /^(#{1,3})\s+(.+)$/.exec(line.trim());
+    const boldHeading = /^\*\*(.+)\*\*$/.exec(line.trim());
+    const content = heading?.[2] ?? boldHeading?.[1] ?? line;
+    const level = heading?.[1].length ?? 3;
+    const lineElement = documentRef.createElement(
+      heading || boldHeading ? `h${level + 2}` : "span",
+    );
+
+    if (heading || boldHeading) {
+      lineElement.className = `chat-message-heading chat-message-heading--${level}`;
+    }
+
+    appendInlineReplyText(lineElement, content, documentRef);
+    message.append(lineElement);
+  });
 }
 
 export function sanitizeReply(reply) {

@@ -78,7 +78,9 @@ test("landing includes production metadata, accessible branding, and a safe port
     assert.match(html, pattern, `landing should include ${description}`);
   }
 
-  assert.match(html, /<img\s+class="brand-mark"\s+src="\.\/assets\/brand-owl\.jpg"\s+alt=""\s+aria-hidden="true"\s*\/>/);
+  assert.match(html, /<img\s+class="brand-mark"\s+src="\.\/assets\/navbar-mark\.jpg"\s+alt=""\s+aria-hidden="true"\s*\/>/);
+  assert.match(html, /<span class="chat-launcher-icon" aria-hidden="true">[\s\S]*?\.\/assets\/chat-owl\.jpg/);
+  assert.match(html, /<span class="chat-agent-avatar" aria-hidden="true">[\s\S]*?\.\/assets\/chat-owl\.jpg/);
   const owlAssetPath = fileURLToPath(
     new URL("../public/assets/brand-owl.jpg", import.meta.url),
   );
@@ -87,6 +89,15 @@ test("landing includes production metadata, accessible branding, and a safe port
     readFileSync(owlAssetPath).subarray(0, 2),
     Buffer.from([0xff, 0xd8]),
   );
+  for (const assetName of ["chat-owl.jpg", "navbar-mark.jpg"]) {
+    const assetPath = fileURLToPath(
+      new URL(`../public/assets/${assetName}`, import.meta.url),
+    );
+    assert.deepEqual(
+      readFileSync(assetPath).subarray(0, 3),
+      Buffer.from([0xff, 0xd8, 0xff]),
+    );
+  }
   assert.doesNotMatch(html, /href="#portafolio"/);
 });
 

@@ -5,7 +5,10 @@ import { readFile, rm, rmdir } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { buildCopilotSpecMarkdown } from "../src/spec-utils.js";
+import {
+  buildCopilotSpecMarkdown,
+  buildProposalHtml,
+} from "../src/spec-utils.js";
 
 const rootDir = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -77,6 +80,9 @@ test("buildCopilotSpecMarkdown includes every Copilot Fusion section", () => {
     "## Criterios de aceptacion verificables",
     "## Dudas abiertas para confirmar con el cliente",
     "## Borrador de propuesta formal y contrato de servicios",
+    "## Flujo de trabajo para el desarrollador (Hito 1 Demo 50% -> Hito 2 Cierre 50%)",
+    "Presentar el Hito 1",
+    "50% restante",
     "Bogota, Colombia",
     "instagram",
     "Navegacion lateral",
@@ -142,6 +148,33 @@ test("buildCopilotSpecMarkdown uses placeholders and contains untrusted line bre
   assert.doesNotMatch(markdown, /^## Seccion inyectada$/m);
   assert.doesNotMatch(markdown, /PROJECT_BRIEF:/);
   assert.doesNotMatch(markdown, /privado/);
+});
+
+test("buildProposalHtml creates a branded proposal and escapes client input", () => {
+  const html = buildProposalHtml({
+    nombre: 'Ana <img src=x onerror="alert(1)">',
+    contacto: "ana@example.com<script>alert(1)</script>",
+    proyecto: "Panel <b>de ventas</b>",
+    presupuesto_cop: 5000000,
+    project_brief: {
+      resumen: "MVP para gestionar ventas <script>alert(1)</script>",
+      modulos: ["Dashboard"],
+      flujos_clave: ["Registrar una venta"],
+      integraciones: ["Pasarela de pagos"],
+      criterios_aceptacion: ["El cliente puede consultar ventas"],
+    },
+  });
+
+  assert.match(html, /<svg[^>]*>[\s\S]*NS&gt;/);
+  assert.match(html, /#000000/);
+  assert.match(html, /#D4A24C/);
+  assert.match(html, /50%/);
+  assert.match(html, /dominio, hosting, servidores e infraestructura/);
+  assert.match(html, /consumo de APIs/);
+  assert.match(html, /&lt;img src=x onerror=&quot;alert\(1\)&quot;&gt;/);
+  assert.match(html, /ana@example\.com&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+  assert.match(html, /MVP para gestionar ventas &lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+  assert.doesNotMatch(html, /<img\b|<script\b|<b>de ventas<\/b>/i);
 });
 
 test("spec exporter writes the session Markdown and updates the lead", async (t) => {

@@ -23,6 +23,42 @@ function quoteBlock(value) {
     .join("\n");
 }
 
+function escapeHtml(value) {
+  return plainText(value)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+function htmlList(values) {
+  const items = Array.isArray(values)
+    ? values
+    : values === null || values === undefined || values === ""
+      ? []
+      : [values];
+  if (items.length === 0) {
+    return "<li>Por confirmar</li>";
+  }
+  return items.map((item) => `<li>${escapeHtml(item)}</li>`).join("");
+}
+
+function formatCop(value) {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return new Intl.NumberFormat("es-CO", {
+      style: "currency",
+      currency: "COP",
+      maximumFractionDigits: 0,
+    }).format(value);
+  }
+  const amount = plainText(value);
+  if (amount === "Por confirmar") {
+    return amount;
+  }
+  return /\bCOP\b/i.test(amount) ? amount : `${amount} COP`;
+}
+
 function getMessageText(message) {
   const content = message?.content;
   let text;
@@ -94,6 +130,15 @@ export function buildCopilotSpecMarkdown(leadRow, messages) {
     lead.presupuesto_cop === null || lead.presupuesto_cop === undefined
       ? "Por confirmar"
       : `${escapeInline(lead.presupuesto_cop)}${typeof lead.presupuesto_cop === "number" ? " COP" : ""}`;
+  const plan_demo_50_porciento = [
+    "**Cerrar el alcance de la demo:** confirmar con el cliente el flujo principal, los modulos incluidos y sus criterios de aceptacion; registrar por escrito cualquier exclusion o dato pendiente antes de desarrollar.",
+    "**Preparar el MVP:** crear la estructura minima del proyecto, configurar el entorno sin incluir secretos en el codigo y validar las dependencias e integraciones acordadas.",
+    "**Construir el recorrido principal:** implementar primero la interfaz y las reglas necesarias para completar de punta a punta el flujo acordado, usando datos de prueba cuando un servicio externo no este habilitado.",
+    "**Verificar la demo:** agregar y ejecutar pruebas del recorrido principal, revisar errores y validar con el cliente los criterios de aceptacion y los limites del MVP.",
+    "**Presentar el Hito 1:** desplegar o preparar una demo funcional en un entorno acordado y mostrar el recorrido al cliente. El anticipo del **50%** cubre el inicio del trabajo; la aprobacion de esta demo habilita el avance al cierre.",
+    "**Completar el Hito 2:** atender los ajustes acordados que permanezcan dentro del alcance, endurecer validaciones y pruebas, preparar la documentacion y desplegar la entrega final en la infraestructura del cliente.",
+    "**Cerrar y cobrar el saldo:** entregar codigo fuente e instrucciones, demostrar los criterios finales y solicitar el **50% restante** contra la entrega final y el despliegue acordados.",
+  ];
 
   return `# Especificacion de proyecto
 
@@ -167,6 +212,10 @@ Propuesta inicial, sujeta al alcance funcional y a las entidades listadas en el 
 4. Los adjuntos, si se incluyen, se almacenan fuera de la base de datos como binarios y su acceso se valida.
 5. Las pruebas automatizadas definidas para la entrega pasan en CI o en el comando documentado del repositorio.
 6. El cliente valida la interfaz, el alcance y las exclusiones antes de aprobar la entrega.
+
+## Flujo de trabajo para el desarrollador (Hito 1 Demo 50% -> Hito 2 Cierre 50%)
+
+${plan_demo_50_porciento.map((step, index) => `${index + 1}. ${step}`).join("\n")}
 
 ## Dudas abiertas para confirmar con el cliente
 
@@ -246,4 +295,156 @@ Las partes acuerdan confidencialidad y mantendran reservada la informacion no pu
 
 Se incluyen **30 dias calendario** de soporte correctivo contados desde la entrega para corregir bugs reproducibles atribuibles a lo entregado y dentro del alcance aprobado. Nuevas funcionalidades, cambios solicitados y fallas de servicios de terceros se cotizaran por separado.
 `;
+}
+
+export function buildProposalHtml(leadRow) {
+  const lead = leadRow ?? {};
+  const brief = lead.project_brief ?? {};
+  const projectName = escapeHtml(lead.proyecto);
+  const clientName = escapeHtml(lead.nombre);
+  const contact = escapeHtml(lead.contacto);
+  const summary = escapeHtml(brief.resumen);
+  const investment = escapeHtml(formatCop(lead.presupuesto_cop));
+
+  return `<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Propuesta de desarrollo - ${projectName}</title>
+  <style>
+    @page { size: A4; margin: 15mm; background: #000000; }
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: #000000;
+      color: #F5EEDB;
+      font: 11pt/1.55 Arial, Helvetica, sans-serif;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 24px;
+      padding: 22px 24px;
+      border-bottom: 2px solid #D4A24C;
+      background: #000000;
+    }
+    .brand { display: block; width: 104px; height: 48px; }
+    .studio { text-align: right; }
+    .studio strong { display: block; color: #F5EEDB; font-size: 17pt; }
+    .studio span { color: #D4A24C; }
+    main { padding: 24px 0; }
+    h1, h2, h3 { margin: 0 0 12px; line-height: 1.2; }
+    h1 { color: #F5EEDB; font-size: 24pt; }
+    h2 { color: #D4A24C; font-size: 15pt; }
+    h3 { color: #F5EEDB; font-size: 12pt; }
+    p { margin: 0 0 10px; }
+    .intro { margin-bottom: 20px; }
+    .eyebrow { color: #D4A24C; font-size: 9pt; font-weight: 700; letter-spacing: 1.2px; text-transform: uppercase; }
+    .card {
+      margin: 14px 0;
+      padding: 18px 20px;
+      border: 1px solid #D4A24C;
+      border-radius: 8px;
+      background: #000000;
+      color: #F5EEDB;
+      break-inside: avoid;
+    }
+    .card p:last-child, .card ul:last-child { margin-bottom: 0; }
+    .client-grid, .milestone-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 20px; }
+    .label { display: block; color: #D4A24C; font-size: 9pt; font-weight: 700; }
+    .value { overflow-wrap: anywhere; }
+    ul { margin: 8px 0 0; padding-left: 20px; }
+    li { margin: 4px 0; }
+    .milestone { padding-top: 14px; border-top: 1px solid #D4A24C; }
+    .price { color: #D4A24C; font-size: 22pt; font-weight: 700; }
+    .notice { border-left: 4px solid #D4A24C; }
+    footer { margin-top: 24px; padding-top: 12px; border-top: 1px solid #D4A24C; color: #F5EEDB; font-size: 9pt; }
+  </style>
+</head>
+<body>
+  <header>
+    <svg class="brand" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 104 48" role="img" aria-label="Najas Systems Studio">
+      <text x="2" y="36" fill="#F5EEDB" font-family="Arial, Helvetica, sans-serif" font-size="32" font-weight="700">NS&gt;</text>
+      <circle cx="91" cy="32" r="4" fill="#F5EEDB"/>
+    </svg>
+    <div class="studio">
+      <strong>Najas Systems Studio</strong>
+      <span>Bogotá, Colombia</span>
+    </div>
+  </header>
+  <main>
+    <section class="intro">
+      <p class="eyebrow">Propuesta comercial y contrato de desarrollo</p>
+      <h1>${projectName}</h1>
+      <p>Propuesta de desarrollo de MVP preparada para revisión y aprobación de las partes.</p>
+    </section>
+
+    <section class="card" aria-labelledby="client-heading">
+      <h2 id="client-heading">Datos del cliente</h2>
+      <div class="client-grid">
+        <div><span class="label">Cliente</span><span class="value">${clientName}</span></div>
+        <div><span class="label">Contacto</span><span class="value">${contact}</span></div>
+        <div><span class="label">Proyecto</span><span class="value">${projectName}</span></div>
+        <div><span class="label">Prestador</span><span class="value">Najas Systems Studio — Bogotá, Colombia</span></div>
+      </div>
+    </section>
+
+    <section class="card" aria-labelledby="scope-heading">
+      <h2 id="scope-heading">Resumen del alcance acordado</h2>
+      <p>${summary}</p>
+      <h3>Componentes y criterios incluidos</h3>
+      <ul>${htmlList(brief.modulos)}</ul>
+      <ul>${htmlList(brief.flujos_clave)}</ul>
+      <ul>${htmlList(brief.integraciones)}</ul>
+      <ul>${htmlList(brief.criterios_aceptacion)}</ul>
+    </section>
+
+    <section class="card" aria-labelledby="schedule-heading">
+      <h2 id="schedule-heading">Cronograma y pagos por hitos</h2>
+      <div class="milestone-grid">
+        <div class="milestone">
+          <h3>Hito 1 — Demo funcional · 50%</h3>
+          <p>Anticipo del 50% de la inversión para iniciar el trabajo. Se construye y presenta una demo funcional del flujo principal y del alcance acordado.</p>
+          <p>La revisión de la demo y la validación de los criterios acordados habilitan el avance al siguiente hito.</p>
+        </div>
+        <div class="milestone">
+          <h3>Hito 2 — Entrega final y despliegue · 50%</h3>
+          <p>El 50% restante se paga contra la entrega final, las pruebas acordadas y el despliegue en el entorno definido con el cliente.</p>
+          <p>Se entregan el código fuente y las instrucciones básicas de configuración y uso.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="card" aria-labelledby="investment-heading">
+      <h2 id="investment-heading">Inversión</h2>
+      <p class="price">${investment}</p>
+      <p>Valor de referencia en pesos colombianos (COP), sujeto a confirmación en la aprobación comercial.</p>
+      <p><strong>Medios de pago en Colombia:</strong> transferencia bancaria, Nequi, Daviplata, Bre-B y PSE.</p>
+    </section>
+
+    <section class="card notice" aria-labelledby="exclusions-heading">
+      <h2 id="exclusions-heading">Exclusiones y costos a cargo del cliente</h2>
+      <p>El dominio, hosting, servidores e infraestructura, y el consumo de APIs o servicios de terceros no están incluidos en la inversión y serán contratados y pagados directamente por el cliente.</p>
+      <p>También se excluyen funcionalidades, integraciones o cambios que no estén descritos en el alcance aprobado por escrito.</p>
+    </section>
+
+    <section class="card" aria-labelledby="terms-heading">
+      <h2 id="terms-heading">Condiciones del servicio</h2>
+      <h3>Propiedad intelectual</h3>
+      <p>La cesión de los derechos patrimoniales sobre los entregables desarrollados específicamente para el proyecto se hará efectiva una vez recibido el pago total de la inversión. Los materiales y herramientas preexistentes de cada parte conservan su titularidad.</p>
+      <h3>Soporte correctivo</h3>
+      <p>Se incluyen 30 días calendario de soporte desde la entrega para corregir bugs reproducibles atribuibles a los entregables y dentro del alcance aprobado. Nuevas funcionalidades y fallas de servicios de terceros se cotizan por separado.</p>
+      <h3>Aprobación</h3>
+      <p>Este documento es una propuesta comercial y contrato de referencia sujeto a aprobación expresa de ambas partes. Cualquier cambio de alcance, plazo o valor debe acordarse por escrito.</p>
+    </section>
+
+    <footer>Najas Systems Studio · Bogotá, Colombia</footer>
+  </main>
+</body>
+</html>`;
 }

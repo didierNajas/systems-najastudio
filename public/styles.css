@@ -825,19 +825,21 @@ h2 {
   background: var(--color-accent-strong);
 }
 
-.chat-launcher[aria-expanded="true"] .chat-launcher-icon {
-  transform: rotate(45deg);
-}
-
 .chat-launcher-icon {
   width: 30px;
   height: 30px;
   display: grid;
   place-items: center;
+  overflow: hidden;
   border-radius: 50%;
   background: rgb(11 12 8 / 12%);
-  font-size: 17px;
-  transition: transform 160ms ease;
+}
+
+.chat-launcher-icon img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
 }
 
 .chat-panel {
@@ -845,7 +847,7 @@ h2 {
   z-index: 19;
   right: 26px;
   bottom: 89px;
-  width: min(390px, calc(100vw - 32px));
+  width: min(440px, calc(100vw - 32px));
   height: min(620px, calc(100vh - 130px));
   display: flex;
   flex-direction: column;
@@ -876,8 +878,15 @@ h2 {
 .chat-agent-avatar {
   width: 34px;
   height: 34px;
+  overflow: hidden;
   border-radius: 10px;
-  font-size: 14px;
+}
+
+.chat-agent-avatar img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
 }
 
 .chat-agent strong {
@@ -977,6 +986,30 @@ h2 {
   line-height: 1.6;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
+}
+
+.chat-message-heading {
+  display: block;
+  margin: 2px 0;
+  color: var(--color-accent-strong);
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.chat-message-heading--1 {
+  font-size: 16px;
+}
+
+.chat-message-heading--2 {
+  font-size: 14px;
+}
+
+.chat-message-heading--3 {
+  font-size: 13px;
+}
+
+.chat-message strong {
+  color: var(--color-accent-strong);
 }
 
 .chat-message--user {
